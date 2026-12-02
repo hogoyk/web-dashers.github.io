@@ -1,0 +1,7 @@
+{
+  "rewrites": [
+    { "source": "/audio-proxy", "destination": "/api/gd?audio=1" },
+    { "source": "/:page.php", "destination": "/api/gd?page=:page" }
+  ],
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- ."
+}
