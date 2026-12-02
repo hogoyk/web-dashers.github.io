@@ -576,6 +576,7 @@
         }
       };
       const texTri = (img, s0, s1, s2, d0, d1, d2) => {
+        if (ctx.texTri) { ctx.texTri(img, s0, s1, s2, d0, d1, d2); return; } // WebGL: one textured triangle
         const det = (s1.x - s0.x) * (s2.y - s0.y) - (s2.x - s0.x) * (s1.y - s0.y); if (!det) return;
         ctx.save(); ctx.beginPath(); ctx.moveTo(d0.x, d0.y); ctx.lineTo(d1.x, d1.y); ctx.lineTo(d2.x, d2.y); ctx.closePath(); ctx.clip();
         const a = ((d1.x - d0.x) * (s2.y - s0.y) - (d2.x - d0.x) * (s1.y - s0.y)) / det, b = ((d1.y - d0.y) * (s2.y - s0.y) - (d2.y - d0.y) * (s1.y - s0.y)) / det;

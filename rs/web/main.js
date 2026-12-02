@@ -1,8 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=2f36930";
-import { createEndFx } from "./endfx.js?v=2f36930";
-import { createGL } from "./glr.js?v=2f36930";
-import { showLoading } from "./loading.js?v=2f36930";
+import { AudioFx } from "./audio_fx.js?v=1fd8a80";
+import { createEndFx } from "./endfx.js?v=1fd8a80";
+import { createGL } from "./glr.js?v=1fd8a80";
+import { createGLCtx } from "./glctx.js?v=1fd8a80";
+import { showLoading } from "./loading.js?v=1fd8a80";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -10,12 +11,14 @@ const JUMP = Number(params.get("jump") || 0);
 const WASM = params.get("wasm") || "wd_core.wasm";
 const SHEETS = "../ref/assets/sheets/";
 const canvas = document.getElementById("c");
-const ctx = canvas.getContext("2d"); // transparent: the level layer is the WebGL canvas behind it
+const ctx2d = canvas.getContext("2d"); // the loading screen (and everything, without WebGL)
+let ctx = ctx2d; // after loading, with WebGL: GX, which draws into the WebGL canvas (one canvas for level, player, effects, HUD and menus)
 const gcanvas = document.getElementById("g");
 let GL = null;
-try { if (new URLSearchParams(location.search).get("gl") !== "0") GL = createGL(gcanvas); } catch (e) { console.warn("WebGL unavailable, drawing everything with canvas 2D", e); }
+try { if (new URLSearchParams(location.search).get("gl") !== "0") GL = createGL(gcanvas, { aa: new URLSearchParams(location.search).get("aa") !== "0" }); } catch (e) { console.warn("WebGL unavailable, drawing everything with canvas 2D", e); }
 const hud = document.getElementById("hud");
 const W = 1138, H = 640;
+const GX = GL && new URLSearchParams(location.search).get("onecanvas") !== "0" ? createGLCtx(GL, W, H) : null; // test hook: onecanvas=0 keeps the 2D canvas on top
 // Phaser's Scale.FIT: the canvas is stretched to the largest whole-pixel size with the game's aspect ratio that fits the window, and centred.
 const fitStyle = () => {
   const iw = innerWidth || W, ih = innerHeight || H, aspect = W / H;
@@ -231,6 +234,7 @@ async function main() {
       const g = cv.getContext("2d");
       g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, fw, fh);
       g.putImageData(im, 0, 0);
+      cv.__glv = (cv.__glv | 0) + 1;
     };
     if (per.size >= (fw * fh <= 1024 ? 2048 : 12)) { // (small frames, e.g. particles, may keep many colours: they are cheap to store) // a colour that fades (or the menu's rainbow): repaint one canvas instead of making a new one every frame
       let sc = per.scratch;
@@ -263,7 +267,7 @@ async function main() {
       const g = e.g; g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, e.cv.width, e.cv.height); g.drawImage(img, 0, 0);
       g.globalCompositeOperation = "multiply"; g.fillStyle = hex(tint); g.fillRect(0, 0, e.cv.width, e.cv.height);
       g.globalCompositeOperation = "destination-in"; g.drawImage(img, 0, 0); g.globalCompositeOperation = "source-over"; // keeps the picture's own transparency
-      e.tint = tint;
+      e.tint = tint; e.cv.__glv = (e.cv.__glv | 0) + 1;
     }
     return e.cv;
   };
@@ -283,6 +287,7 @@ async function main() {
   };
   const hex = (n) => "#" + (n & 0xffffff).toString(16).padStart(6, "0");
   const drawFrame = (fr, x, y, rot, sx, sy, alpha, tint, blend, flips) => {
+    if (ctx.isGL) { ctx.frame(fr, x, y, rot, sx, sy, alpha, tint, blend, flips); return; } // (the tint is a vertex colour there)
     const d = fr.d, f = d.frame;
     const fw = f.w, fh = f.h;
     const src = d.sourceSize || { w: fw, h: fh }, ss = d.spriteSourceSize || { x: 0, y: 0 };
@@ -314,13 +319,13 @@ async function main() {
   };
 
   // ---- player visuals (web/player_vis.js) ----
-  const pv = PlayerVis.create({ ctx, atlas, drawFrame, tinted, loadImage, loadText, loadJson, W, H, w, onIconAtlas: (base, frames) => { for (const [n, d] of Object.entries(frames)) { const [p, l] = put("icon_" + base + "/" + n); w.wd_ui_size(p, l, d.sourceSize.w, d.sourceSize.h); } } });
+  const pv = PlayerVis.create({ ctx: GX || ctx2d, atlas, drawFrame, tinted, loadImage, loadText, loadJson, W, H, w, onIconAtlas: (base, frames) => { for (const [n, d] of Object.entries(frames)) { const [p, l] = put("icon_" + base + "/" + n); w.wd_ui_size(p, l, d.sourceSize.w, d.sourceSize.h); } } });
   window.__pv = pv;
   // the two extra icon sheets come with the garage and the mini-icon option
   for (const name of ["player_ball_00", "player_dart_00"]) { try { const [json, img] = await Promise.all([loadText(SHEETS + name + ".json"), loadImage(SHEETS + name + ".png")]); const [np, nl] = put(name), [jp, jl] = put(json); w.wd_atlas_add(np, nl, jp, jl); const j = JSON.parse(json); let fr = j.frames || (j.textures && j.textures.flatMap((t) => t.frames)); if (Array.isArray(fr)) fr = Object.fromEntries(fr.map((f) => [f.filename, f])); atlas[name] = { frames: fr, img }; } catch (e) {} }
   await pv.init();
   if (window.__garageInit) await window.__garageInit({ w, put });
-  const endfx = createEndFx({ ctx, atlas, drawFrame, W });
+  const endfx = createEndFx({ ctx: GX || ctx2d, atlas, drawFrame, W });
   const iconColor = (k, d) => { try { return parseInt(localStorage.getItem(k) || d, 16); } catch (e) { return parseInt(d, 16); } };
   let pvRestart = true, pvHidden = false;
   const pvStep = (dt) => {
@@ -377,7 +382,8 @@ async function main() {
       for (const [g, gx] of ln.glyphs) {
         if (!g.w) continue;
         const dx = off + (gx + g.xo) * k, dy = top + g.yo * k;
-        if (color !== 0xffffff) { const c = tinted({ img: fnt.img, d: { frame: { x: g.x, y: g.y, w: g.w, h: g.h } } }, color); ctx.drawImage(c, dx, dy, g.w * k, g.h * k); }
+        if (color !== 0xffffff && ctx.isGL) ctx.drawImageTint(fnt.img, color, g.x, g.y, g.w, g.h, dx, dy, g.w * k, g.h * k);
+        else if (color !== 0xffffff) { const c = tinted({ img: fnt.img, d: { frame: { x: g.x, y: g.y, w: g.w, h: g.h } } }, color); ctx.drawImage(c, dx, dy, g.w * k, g.h * k); }
         else ctx.drawImage(fnt.img, g.x, g.y, g.w, g.h, dx, dy, g.w * k, g.h * k);
       }
     });
@@ -421,6 +427,7 @@ async function main() {
             const ins = a !== "" && cw === d.frame.w && (d.frame.w < img.width || d.frame.h < img.height) ? 0.5 : 0; // the half-texel UV inset of the original's atlas frames
             const ch = d.frame.h;
             if (fl & 16) { const tc = grayTinted(fr, tint); ctx.drawImage(tc, ins, ins, cw - 2 * ins, ch - 2 * ins, dx, dy, cw, ch); }
+            else if (tint >= 0 && tint !== 0xffffff && ctx.isGL) ctx.drawImageTint(img, tint, d.frame.x + ins, d.frame.y + ins, cw - 2 * ins, ch - 2 * ins, dx, dy, cw, ch);
             else if (tint >= 0 && tint !== 0xffffff) { const tc = tinted(fr, tint); ctx.drawImage(tc, ins, ins, cw - 2 * ins, ch - 2 * ins, dx, dy, cw, ch); }
             else ctx.drawImage(img, d.frame.x + ins, d.frame.y + ins, cw - 2 * ins, ch - 2 * ins, dx, dy, cw, ch);
           }
@@ -448,8 +455,9 @@ async function main() {
           const x0 = ub[o + 1], y0 = ub[o + 2], W2 = ub[o + 12], H2 = ub[o + 13], b = ub[o + 15], tint = ub[o + 14];
           const grayN = !!(ub[o + 8] & 16), prep = grayN || (tint >= 0 && tint !== 0xffffff); // greyscale nodes and tinted ones are drawn from a prepared copy of the frame
           const fr0 = { img, d: { frame: { x: fx, y: fy, w: fw, h: fh } } };
-          const src = grayN ? grayTinted(fr0, tint) : prep ? tinted(fr0, tint) : img;
-          const sx0 = prep ? 0 : fx, sy0 = prep ? 0 : fy;
+          const vtint = ctx.isGL && prep && !grayN; // WebGL: the tint is a vertex colour, no coloured copy
+          const src = vtint ? img : grayN ? grayTinted(fr0, tint) : prep ? tinted(fr0, tint) : img;
+          const sx0 = prep && !vtint ? 0 : fx, sy0 = prep && !vtint ? 0 : fy;
           const us = [0, b, uw - b, uw], vs = [0, b, uh - b, uh];
           const nineIns = slash > 0 && (fw < img.width || fh < img.height);
           const xd = [x0, x0 + b, x0 + W2 - b, x0 + W2], yd = [y0, y0 + b, y0 + H2 - b, y0 + H2]; // exact, like Phaser; the pieces overlap a little at their joins so no seam shows
@@ -460,7 +468,8 @@ async function main() {
             const dl = full && i === 0 && iu0 === tx0 ? 0.5 : 0, dr = full && i === 2 && iu1 === tx0 + fw ? 0.5 : 0, dt = full && j === 0 && iv0 === ty0 ? 0.5 : 0, db = full && j === 2 && iv1 === ty0 + fh ? 0.5 : 0;
             const kx = (xd[i + 1] - xd[i]) / (us[i + 1] - us[i]), ky = (yd[j + 1] - yd[j]) / (vs[j + 1] - vs[j]);
             const ex = i < 2 && iu1 === us[i + 1] ? 0.4 : 0, ey = j < 2 && iv1 === vs[j + 1] ? 0.4 : 0;
-            ctx.drawImage(src, sx0 + (iu0 - tx0) + dl, sy0 + (iv0 - ty0) + dt, iu1 - iu0 - dl - dr, iv1 - iv0 - dt - db, xd[i] + (iu0 - us[i]) * kx, yd[j] + (iv0 - vs[j]) * ky, (iu1 - iu0) * kx + ex, (iv1 - iv0) * ky + ey);
+            if (vtint) ctx.drawImageTint(src, tint, sx0 + (iu0 - tx0) + dl, sy0 + (iv0 - ty0) + dt, iu1 - iu0 - dl - dr, iv1 - iv0 - dt - db, xd[i] + (iu0 - us[i]) * kx, yd[j] + (iv0 - vs[j]) * ky, (iu1 - iu0) * kx + ex, (iv1 - iv0) * ky + ey);
+            else ctx.drawImage(src, sx0 + (iu0 - tx0) + dl, sy0 + (iv0 - ty0) + dt, iu1 - iu0 - dl - dr, iv1 - iv0 - dt - db, xd[i] + (iu0 - us[i]) * kx, yd[j] + (iv0 - vs[j]) * ky, (iu1 - iu0) * kx + ex, (iv1 - iv0) * ky + ey);
           }
         }
       }
@@ -504,9 +513,9 @@ async function main() {
   const down = (e) => { if (e.type === "keydown" && !isJumpKey(e.code)) return; if (!menuMode && !paused && !sliding && !held) { bump("gd_totalJumps"); bumpLevel("Jumps"); } held = true; e.preventDefault(); if (!ac) ensureAudio().then(() => startMusic(musicNow())); };
   const up = (e) => { if (e.type === "keyup" && !isJumpKey(e.code)) return; held = false; };
   addEventListener("keydown", down); addEventListener("keyup", up);
-  const toGame = (e) => { const r = canvas.getBoundingClientRect(); const sc = Math.min(r.width / W, r.height / H); const ox = r.left + (r.width - W * sc) / 2, oy = r.top + (r.height - H * sc) / 2; return [(e.clientX - ox) / sc, (e.clientY - oy) / sc]; };
-  canvas.addEventListener("wheel", (e) => { const [x, y] = toGame(e); w.wd_ui_wheel(x, y, e.deltaY); e.preventDefault(); }, { passive: false });
-  canvas.addEventListener("pointerdown", (e) => { if (loadingLevel) return; const [x, y] = toGame(e); w.wd_ui_pointer(0, x, y); if (!w.wd_ui_menu_active()) down(e); });
+  const toGame = (e) => { const r = (canvas.style.display === "none" ? gcanvas : canvas).getBoundingClientRect(); const sc = Math.min(r.width / W, r.height / H); const ox = r.left + (r.width - W * sc) / 2, oy = r.top + (r.height - H * sc) / 2; return [(e.clientX - ox) / sc, (e.clientY - oy) / sc]; };
+  for (const el of [canvas, gcanvas]) el.addEventListener("wheel", (e) => { const [x, y] = toGame(e); w.wd_ui_wheel(x, y, e.deltaY); e.preventDefault(); }, { passive: false });
+  for (const el of [canvas, gcanvas]) el.addEventListener("pointerdown", (e) => { if (loadingLevel) return; const [x, y] = toGame(e); w.wd_ui_pointer(0, x, y); if (!w.wd_ui_menu_active()) down(e); });
   addEventListener("pointermove", (e) => { const [x, y] = toGame(e); w.wd_ui_pointer(1, x, y); });
   addEventListener("pointerup", (e) => { if (loadingLevel) return; const [x, y] = toGame(e); w.wd_ui_pointer(2, x, y); up(e); });
   let sliding = false, wasDead = false;
@@ -760,7 +769,7 @@ async function main() {
   let glShown = true, shk = [0, 0];
   const fitCanvas = () => {
     shk = endfx.shake();
-    ctx.setTransform(1, 0, 0, 1, shk[0], shk[1]);
+    if (ctx.isGL) ctx.setTransform(1, 0, 0, 1, 0, 0); else ctx.setTransform(1, 0, 0, 1, shk[0], shk[1]); // (WebGL: the shake is the offset of `GL.begin`)
     const sq = params.get("sq"); if (sq) { ctx.imageSmoothingEnabled = sq !== "off"; if (sq !== "off") ctx.imageSmoothingQuality = sq; } // test hook
   };
   // `drawHitboxes` of player.js: the outlines come from Rust as [kind, colour, alpha, width, ...] records
@@ -778,6 +787,7 @@ async function main() {
     }
     ctx.restore();
   };
+  const endFrame = () => { if (ctx.isGL) GL.end(); };
   const render = () => {
     fitCanvas();
     const n = w.wd_render_build();
@@ -787,10 +797,11 @@ async function main() {
     pvHidden = !!buf[27];
     const useGL = !!GL && !(buf[33] > 0); // the editor view still draws with canvas 2D
     let firstTop = 0;
-    if (glShown !== useGL) { glShown = useGL; gcanvas.style.visibility = useGL ? "visible" : "hidden"; }
-    if (useGL) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H); ctx.restore(); }
+    const glAll = !!ctx.isGL; // everything (also the editor view, the HUD and the menus) goes into the WebGL canvas
+    if (!glAll && glShown !== useGL) { glShown = useGL; gcanvas.style.visibility = useGL ? "visible" : "hidden"; }
+    if (useGL && !glAll) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H); ctx.restore(); }
     // background
-    if (useGL) {
+    if (useGL || glAll) {
       GL.begin(shk[0], shk[1]);
       if (bgImg) { // the image over its own mirror, tiled (a TileSprite); the tint is a vertex colour
         const tw = bgImg.width, ih = bgImg.height, th = ih * 2, tint = buf[22] & 0xffffff;
@@ -798,6 +809,8 @@ async function main() {
         for (let xx = -tx; xx < W; xx += tw) for (let yy = -ty; yy < H; yy += th) { GL.image(bgImg, xx, yy, tw, ih, tint, false); GL.image(bgImg, xx, yy + ih, tw, ih, tint, true); }
       } else GL.quad([0, 0, W, 0, W, H, 0, H], buf[22], 1, false);
       endfx.drawBack(GL);
+      }
+    if (useGL) {
       // the normal-layer sprites: their vertices are built in wasm (glbuild.rs, the same numbers `GL.frame` computes)
       const ox0 = -camX + shakeX, oy0 = camY + shakeY;
       if (!GL.canRaw) { // (no 32-bit indices: one call per sprite, as before)
@@ -810,8 +823,8 @@ async function main() {
       if (nq > 0) GL.raw(new Float32Array(w.memory.buffer, w.wd_gl_verts_ptr(), nq * 32), new Uint32Array(w.memory.buffer, w.wd_gl_runs_ptr(), w.wd_gl_runs_len()), glImages, nq);
       }
       endfx.drawWall(ox0, oy0, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !w.wd_ui_menu_active() && !window.WD_EDITOR_ON, GL.frame);
-      GL.end();
-    } else {
+      if (!glAll) GL.end(); // (with everything in WebGL the frame ends after the HUD and menus: `endFrame`)
+    } else if (!glAll) {
     // background
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
     if (bgImg) {
@@ -874,7 +887,15 @@ async function main() {
     drawEdMarks(ox, oy);
     // ground
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
-    if (groundImg) {
+    if (groundImg && glAll) { // the tint is a vertex colour (multiply, alpha kept), no coloured copy of the tile
+      const gy = buf[15], tint = buf[23] & 0xffffff, gw0 = groundImg.width, gh0 = groundImg.height, has2 = ground2Img && buf[25], tint2 = buf[24] & 0xffffff;
+      for (let t = 0; t < tiles; t++) {
+        const tx = buf[40 + t], gw = gw0 + 1 / pxScale; // a device pixel of overlap hides the seam between tiles
+        ctx.drawImageTint(groundImg, tint, 0, 0, gw0, gh0, tx, gy, gw, gh0);
+        if (has2) ctx.drawImageTint(ground2Img, tint2, 0, 0, ground2Img.width, ground2Img.height, tx, gy, gw, ground2Img.height);
+        if (buf[17]) { ctx.save(); ctx.translate(tx, buf[16]); ctx.scale(1, -1); ctx.drawImageTint(groundImg, tint, 0, 0, gw0, gh0, 0, 0, gw0, gh0); if (has2) ctx.drawImageTint(ground2Img, tint2, 0, 0, ground2Img.width, ground2Img.height, 0, 0, ground2Img.width, ground2Img.height); ctx.restore(); }
+      }
+    } else if (groundImg) {
       const gy = buf[15], tint = buf[23];
       const tile = tintedOpaque(groundImg, tint);
       const tile2 = ground2Img && buf[25] ? tintedOpaque(ground2Img, buf[24]) : null;
@@ -925,6 +946,7 @@ async function main() {
   };
 
   if (loading) { if (params.get("loadhold")) await new Promise((r) => setTimeout(r, Number(params.get("loadhold")))); await loading.done(); } // loadhold: test hook, keeps the loading screen up
+  if (GX) { ctx = GX; ctx2d.setTransform(1, 0, 0, 1, 0, 0); ctx2d.clearRect(0, 0, W, H); canvas.style.display = "none"; gcanvas.style.visibility = "visible"; } // one canvas from here on
   if (AUTO) {
     // headless: fixed 60 fps, scripted jumps, draw the last frame
     const frames = Number(AUTO);
@@ -947,6 +969,7 @@ async function main() {
     }
     const buf = render();
     if (params.get("endfx")) { endfx.drawFront(); drawUi(); }
+    endFrame();
     hud.textContent = `frame ${frames}  x=${buf[3].toFixed(0)}  sprites=${buf[2]} ${window.__bench || ""}`;
     window.__done = true;
     return;
@@ -988,7 +1011,7 @@ async function main() {
       if (f % 10 === 9) await sleep(200);
     }
     await sleep(500);
-    const b = render(); camXUi = b[0]; camYUi = b[1]; drawUi();
+    const b = render(); camXUi = b[0]; camYUi = b[1]; drawUi(); endFrame();
     hud.textContent = menuMode ? "" : `frame ${SIM} x=${b[3].toFixed(0)}` + (window.WD_EDITOR_ON ? ` pt event=${w.wd_ed_pt(0)} active=${w.wd_ed_pt(1)} paused=${w.wd_ed_pt(2)} marks=${w.wd_ed_marks()}` : "");
     window.__done = true;
     return;
@@ -1076,12 +1099,13 @@ async function main() {
     endfx.drawFront();
     drawHud();
     if (!window.__hideUI || menuMode || window.WD_EDITOR_ON) drawUi(); // toggleUI hides the HUD in a level
-    if (shotNext) { shotNext = false; const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); try { g.drawImage(gcanvas, 0, 0, W, H); } catch (e) {} g.drawImage(canvas, 0, 0, W, H); c.toBlob((b) => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `webdashers_${Date.now()}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }); }
     lp("ui");
-    if (PROF && params.get("prof") === "2") { ctx.getImageData(0, 0, 1, 1); lp("flush"); } // forces the queued drawing to finish, so its cost shows up
+    if (PROF && params.get("prof") === "2" && !ctx.isGL) { ctx.getImageData(0, 0, 1, 1); lp("flush"); } // forces the queued drawing to finish, so its cost shows up
     if (loadingLevel && !window.__onlineActive && fontOf[2]) drawBitmapText(fontOf[2], "Downloading Level Assets...", 20, W / 2, H / 2, 1, 0.5, 0.5, 0xffffff);
     stepFade(now);
     if (fadeA > 0) { ctx.save(); ctx.globalAlpha = Math.min(1, fadeA); ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+    endFrame();
+    if (shotNext) { shotNext = false; const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); try { g.drawImage(gcanvas, 0, 0, W, H); } catch (e) {} g.drawImage(canvas, 0, 0, W, H); c.toBlob((b) => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `webdashers_${Date.now()}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }); }
     handleUi();
     lp("hud0");
     fpsAcc += dt; fpsFrames++; // game-scene.js: "FPS: n", refreshed every 250 ms
