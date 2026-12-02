@@ -4,41 +4,42 @@
 (() => {
   const E = window.WD_EVENTS, SECRET = "Wmfd2893gb7";
   // The Web Dashers servers (index.html `GD_PROXY_HOSTS` of web-dashers.github.io): `<host>/<page>.php` is the GD server page,
-  // `<host>/audio-proxy?url=<song>` a song. Hosts are tried in order; a host that fails or answers with a web page (a block page)
-  // is skipped for the next one. Add fallback hosts here when Web Dashers lists them again.
+  // `<host>/audio-proxy?url=<song>` a song. Every request tries the Web Dashers servers first; when they fail (or answer with a
+  // block page), the same request goes on to the private server, if a password was entered (Settings, hidden spot right of the
+  // panel). The next request starts with the Web Dashers servers again. Only a hash of what was typed is kept and sent.
   const GD_PROXY_HOSTS = ["https://gd-proxy.webdashers.workers.dev"];
-  // the private server (Vercel, server/ of this repo): tried first when a password was entered (Settings, hidden spot right of the panel).
-  // Only a hash of what was typed is kept and sent; the server compares a hash of that with its own secret.
   const PRIVATE_HOSTS = ["https://wd-rs-gd.vercel.app"];
   const keyOf = () => { try { return localStorage.getItem("wd_sk") || ""; } catch (e) { return ""; } };
-  const hostList = () => { const k = keyOf(); return (k ? PRIVATE_HOSTS.map((h) => ({ h, k })) : []).concat(GD_PROXY_HOSTS.map((h) => ({ h, k: "" }))); };
-  let activeHost = 0;
+  // (code names for the little server label: the public host without its provider, the private one without anything that finds it)
+  const hostList = () => {
+    const k = keyOf();
+    return GD_PROXY_HOSTS.map((h) => ({ h, k: "", name: "gd-proxy.webdashers", ms: 8000 })).concat(k ? PRIVATE_HOSTS.map((h, i) => ({ h, k, name: "gd-proxy.alt" + (i ? i + 1 : ""), ms: 20000 })) : []);
+  };
+  let lastServer = "";
   const looksLikePage = (t) => /^\s*<(!doctype|html)/i.test(t);
   for (const [n, f] of [["GJ_button02", "GJ_button_02"], ["loadingCircle", "loadingCircle"], ["GJ_square01", "GJ_square01"], ["GJ_square02", "GJ_square02"], ["GJ_square04", "GJ_square04"], ["GJ_square05", "GJ_square05"]]) window.WD_ASSETS.push([n, `../ref/assets/sprites/${f}.png`]);
 
-  // one form POST to a GD server page through the Web Dashers servers
+  // one form POST to a GD server page: the Web Dashers servers, then the private one
   const post = async (path, body) => {
     let last = null;
-    const hosts = hostList();
-    for (let k = 0; k < hosts.length; k++) {
-      const hi = (activeHost + k) % hosts.length, host = hosts[hi].h.replace(/\/$/, "");
-      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000);
+    for (const e of hostList()) {
+      const host = e.h.replace(/\/$/, "");
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), e.ms);
       try {
-        const headers = { "Content-Type": "application/x-www-form-urlencoded" }; if (hosts[hi].k) headers["X-WD-Key"] = hosts[hi].k;
+        const headers = { "Content-Type": "application/x-www-form-urlencoded" }; if (e.k) headers["X-WD-Key"] = e.k;
         const r = await fetch(`${host}/${path}`, { method: "POST", headers, body, signal: ctrl.signal });
         const t = await r.text();
         if (!r.ok || looksLikePage(t)) throw new Error("HTTP " + r.status + " " + t.slice(0, 80));
-        activeHost = hi;
+        lastServer = e.name;
         return t;
-      } catch (e) { last = e; } finally { clearTimeout(timer); }
+      } catch (err) { last = err; } finally { clearTimeout(timer); }
     }
     throw last || new Error("no server");
   };
-  // a song file through the Web Dashers servers' audio proxy
+  // a song file through the audio proxy: the Web Dashers servers, then the private one
   const fetchSong = async (url) => {
-    const hosts = hostList();
-    for (let k = 0; k < hosts.length; k++) {
-      const e = hosts[(activeHost + k) % hosts.length], host = e.h.replace(/\/$/, "");
+    for (const e of hostList()) {
+      const host = e.h.replace(/\/$/, "");
       try { const r = await fetch(`${host}/audio-proxy?url=${encodeURIComponent(url)}`, e.k ? { headers: { "X-WD-Key": e.k } } : {}); if (r.ok) return r; } catch (err) {}
     }
     return { ok: false };
@@ -83,7 +84,7 @@
   };
 
   const send = (wd, fn, s, ...rest) => { const [p, l] = wd.put(s); wd.w[fn](p, l, ...rest); };
-  const results = (wd, levels, total, offset, count) => { window.__onlineList = levels; send(wd, "wd_on_results", JSON.stringify(levels), total, offset, count); };
+  const results = (wd, levels, total, offset, count, server) => { window.__onlineList = levels; if (wd.w.wd_on_server) send(wd, "wd_on_server", server || ""); send(wd, "wd_on_results", JSON.stringify(levels), total, offset, count); };
   const fail = (wd, e) => { console.warn("online", e); send(wd, "wd_on_error", navigator.onLine === false ? "You are offline" : "Could not reach the servers"); };
 
   // a level asked for by its number: the level itself with its author (the original asks gdbrowser.com for it)
@@ -106,7 +107,7 @@
         results(wd, list, list.length, 0, Math.max(1, list.length)); return;
       }
       const q = wd.text(wd.w.wd_on_query()).trim();
-      if (kind === 0 && /^\d+$/.test(q)) { const l = await byId(q); results(wd, l ? [l] : [], l ? -1 : 0, 0, 1); return; } // total -1: a single level, no page controls
+      if (kind === 0 && /^\d+$/.test(q)) { const l = await byId(q); results(wd, l ? [l] : [], l ? -1 : 0, 0, 1, lastServer); return; } // total -1: a single level, no page controls
       const params = { secret: SECRET, page };
       if (kind === 1) params.type = 6;
       else if (kind >= 10) params.type = kind - 10;
@@ -115,9 +116,9 @@
       if (diff) { params.diff = diff; const dt = wd.w.wd_on_demon(); if (dt) params.demonFilter = dt; }
       const body = Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
       const raw = await post("getGJLevels21.php", body);
-      if (!raw || raw === "-1") { results(wd, [], 0, 0, 10); return; }
+      if (!raw || raw === "-1") { results(wd, [], 0, 0, 10, lastServer); return; }
       const r = parseList(raw);
-      results(wd, r.levels, r.total, r.offset, r.count);
+      results(wd, r.levels, r.total, r.offset, r.count, lastServer);
     } catch (e) { fail(wd, e); }
   };
   for (const ev of ["OnSearch", "OnFeatured", "OnSaved", "OnPage", "OnPrev", "OnNext", "OnRefresh"]) E[`Pop("${ev}", 0)`] = (e, wd) => load(wd);
