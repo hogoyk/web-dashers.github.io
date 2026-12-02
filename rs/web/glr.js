@@ -127,6 +127,21 @@ export function createGL(canvas) {
       const tn = tint >= 0 && tint !== 0xffffff;
       push(P, tn ? ((tint >> 16) & 255) / 255 : 1, tn ? ((tint >> 8) & 255) / 255 : 1, tn ? (tint & 255) / 255 : 1, 1);
     },
+    /** quads built in wasm (`wd_gl_build`: x y u v r g b a per vertex, 6 vertices per quad) and their draw calls [texture, blend, first, count]
+     *  as runs of 4; drawn after what was collected so far, in order */
+    raw(verts, runs, images) {
+      flush();
+      if (!runs.length) return;
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      let bl = -1;
+      for (let r = 0; r < runs.length; r += 4) {
+        const blend = runs[r + 1];
+        if (blend !== bl) { if (blend === 1) gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); bl = blend; }
+        gl.bindTexture(gl.TEXTURE_2D, texFor(images[runs[r]]).tex);
+        gl.drawArrays(gl.TRIANGLES, runs[r + 2] * 6, runs[r + 3] * 6);
+      }
+      curTex = null; curBlend = -1;
+    },
     /** a flat-coloured quad given by four corners [x0, y0, ...] */
     quad(pts, color, alpha, additive) {
       setState(white, additive ? 1 : 0);

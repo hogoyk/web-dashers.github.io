@@ -72,11 +72,26 @@ async function main() {
 
   // ---- level (can be switched from the level select) ----
   // the sprite images of the level in the game (`wd_render_frames` lists them by index); the editor builds a new table whenever it rebuilds its view
-  let frameNames = [], edFramesVer = -1;
+  let frameNames = [], edFramesVer = -1, glImages = [];
   function loadFrameTable() {
     const frameTable = JSON.parse(text(w.wd_render_frames()));
     frameNames = frameTable;
     frames = frameTable.map(([a, f]) => { const at = atlas[a]; const d = at && at.frames[f]; return d ? { img: at.img, d } : null; });
+    if (GL && w.wd_gl_frames) { // the same frame data for the vertex builder in wasm (glbuild.rs), with a texture number per image
+      const imgIdx = new Map(); glImages = [];
+      const geo = new Float64Array(Math.max(1, frames.length) * 12);
+      frames.forEach((fr, i) => {
+        const o = i * 12;
+        if (!fr) { geo[o] = -1; return; }
+        let t = imgIdx.get(fr.img); if (t === undefined) { t = glImages.length; glImages.push(fr.img); imgIdx.set(fr.img, t); }
+        const d = fr.d, f = d.frame, src = d.sourceSize || { w: f.w, h: f.h }, ss = d.spriteSourceSize || { x: 0, y: 0 };
+        geo[o] = t; geo[o + 1] = f.x; geo[o + 2] = f.y; geo[o + 3] = f.w; geo[o + 4] = f.h; geo[o + 5] = d.rotated ? 1 : 0;
+        geo[o + 6] = src.w; geo[o + 7] = src.h; geo[o + 8] = ss.x; geo[o + 9] = ss.y; geo[o + 10] = fr.img.naturalWidth || fr.img.width; geo[o + 11] = fr.img.naturalHeight || fr.img.height;
+      });
+      const raw = w.wd_alloc(geo.byteLength + 8), p = (raw + 7) & ~7; // 8-byte aligned for the Float64Array view
+      new Float64Array(w.memory.buffer, p, geo.length).set(geo);
+      w.wd_gl_frames(p, frames.length);
+    }
   }
   let LEVEL_ID = LEVEL, info = {}, bgImg = null, groundImg = null, ground2Img = null, frames = [];
   const standalone = {}; window.__standalone = standalone;
@@ -751,6 +766,7 @@ async function main() {
     const shakeX = buf[31] || 0, shakeY = buf[32] || 0;
     pvHidden = !!buf[27];
     const useGL = !!GL && !(buf[33] > 0); // the editor view still draws with canvas 2D
+    let firstTop = 0;
     if (glShown !== useGL) { glShown = useGL; gcanvas.style.visibility = useGL ? "visible" : "hidden"; }
     if (useGL) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H); ctx.restore(); }
     // background
@@ -762,13 +778,11 @@ async function main() {
         for (let xx = -tx; xx < W; xx += tw) for (let yy = -ty; yy < H; yy += th) { GL.image(bgImg, xx, yy, tw, ih, tint, false); GL.image(bgImg, xx, yy + ih, tw, ih, tint, true); }
       } else GL.quad([0, 0, W, 0, W, H, 0, H], buf[22], 1, false);
       endfx.drawBack(GL);
-      const base0 = 40 + tiles, ox0 = -camX + shakeX, oy0 = camY + shakeY;
-      for (let k = 0; k < count; k++) {
-        const o = base0 + k * 12;
-        if (buf[o + 10] === 1) break;
-        const fr = frames[buf[o]]; if (!fr) continue;
-        GL.frame(fr, buf[o + 1] + ox0, buf[o + 2] + oy0, buf[o + 3], buf[o + 4], buf[o + 5], buf[o + 6], buf[o + 7], buf[o + 8], buf[o + 9]);
-      }
+      // the normal-layer sprites: their vertices are built in wasm (glbuild.rs, the same numbers `GL.frame` computes)
+      const ox0 = -camX + shakeX, oy0 = camY + shakeY;
+      const nq = w.wd_gl_build();
+      firstTop = w.wd_gl_first_top();
+      if (nq > 0) GL.raw(new Float32Array(w.memory.buffer, w.wd_gl_verts_ptr(), nq * 48), new Uint32Array(w.memory.buffer, w.wd_gl_runs_ptr(), w.wd_gl_runs_len()), glImages);
       endfx.drawWall(ox0, oy0, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !w.wd_ui_menu_active() && !window.WD_EDITOR_ON, GL.frame);
       GL.end();
     } else {
@@ -814,7 +828,7 @@ async function main() {
       return buf;
     }
     const ox = -camX + shakeX, oy = camY + shakeY;
-    let i = 0;
+    let i = useGL ? firstTop : 0;
     for (; i < count; i++) {
       const o = base + i * 12;
       if (buf[o + 10] === 1) break;
