@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=7c9508d";
-import { createEndFx } from "./endfx.js?v=7c9508d";
-import { createGL } from "./glr.js?v=7c9508d";
-import { createGLCtx } from "./glctx.js?v=7c9508d";
-import { showLoading } from "./loading.js?v=7c9508d";
+import { AudioFx } from "./audio_fx.js?v=d9ccbf4";
+import { createEndFx } from "./endfx.js?v=d9ccbf4";
+import { createGL } from "./glr.js?v=d9ccbf4";
+import { createGLCtx } from "./glctx.js?v=d9ccbf4";
+import { showLoading } from "./loading.js?v=d9ccbf4";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -104,7 +104,7 @@ async function main() {
   window.__WD.loadLevelText = (...a) => loadLevelText(...a); // test hook
   const loadLevelText = async (id, levelText) => {
     LEVEL_ID = id;
-    { let ldm = 0, gdl = 0; try { const st = JSON.parse(localStorage.getItem("gd_settings") || "{}"); ldm = st.enableLDM ? 1 : 0; gdl = st.gdLowDetail ? 1 : 0; } catch (e) {} w.wd_set_ldm(ldm); if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(gdl); try { if (w.wd_set_gd_vis) w.wd_set_gd_vis(JSON.parse(localStorage.getItem("gd_settings") || "{}").gdVisuals ? 1 : 0); } catch (e) {} } // Low Detail Mode (and GD Low Detail) count from the moment the level is built
+    { let ldm = 0, gdl = 0; try { const st = JSON.parse(localStorage.getItem("gd_settings") || "{}"); ldm = st.enableLDM ? 1 : 0; gdl = st.gdLowDetail ? 1 : 0; } catch (e) {} w.wd_set_ldm(ldm); if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(gdl); try { const gv = JSON.parse(localStorage.getItem("gd_settings") || "{}").gdVisuals ? 1 : 0; if (w.wd_set_gd_vis) w.wd_set_gd_vis(gv); if (GL && GL.setGdAdditive) GL.setGdAdditive(gv); } catch (e) {} } // Low Detail Mode (and GD Low Detail) count from the moment the level is built
     w.wd_set_official(/^\d{5,}$/.test(id) ? 0 : 1);
     w.wd_visual_seed((Math.random() * 4294967295) >>> 0);
     {

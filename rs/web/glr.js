@@ -71,7 +71,10 @@ export function createGL(canvas, opts = {}) {
 
   let n = 0, curTex = null, curBlend = -1, W = canvas.width, H = canvas.height, offX = 0, offY = 0;
   const closeRun = () => { if (n > runStart && curTex) runs.push({ tex: curTex, blend: curBlend, start: runStart, count: n - runStart }); runStart = n; };
-  const setBlend = (b) => { if (b === 1) gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); };
+  // additive: Web Dashers adds the (premultiplied) colour once; Geometry Dash (cocos2d) draws additive sprites with (SRC_ALPHA, ONE) on
+  // premultiplied textures and opacity-premultiplied vertex colours, so texture alpha and opacity count twice: much fainter soft glows
+  let gdAdditive = false;
+  const setBlend = (b) => { if (b === 1) gl.blendFunc(gdAdditive ? gl.SRC_ALPHA : gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); };
   const flush = () => { // sends what was collected so far
     closeRun();
     if (!runs.length) { n = 0; runStart = 0; return; }
@@ -247,6 +250,8 @@ export function createGL(canvas, opts = {}) {
       }
       curTex = null; curBlend = -1;
     },
+    /** the GD Visuals option: Geometry Dash's additive blending */
+    setGdAdditive(on) { if (gdAdditive !== !!on) { flush(); gdAdditive = !!on; } },
     /** whether `raw` can draw (32-bit indices) */
     canRaw: !!gl.getExtension("OES_element_index_uint"),
   };
