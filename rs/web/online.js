@@ -3,20 +3,37 @@
 // asks the servers (through the same proxies the original uses), turns the answers into JSON for it, and starts a downloaded level.
 (() => {
   const E = window.WD_EVENTS, SECRET = "Wmfd2893gb7";
-  // The proxy of the Geometry Dash web port (its Cloudflare Worker, see "Geometry Dash Webport/server/cloudflare-worker.js"): GET or POST
-  // `<worker>/?url=<target>` is fetched server side and handed back with CORS headers. It only lets boomlings.com, the GD CDN and Newgrounds through.
-  const PROXY = "https://gd-proxy.theblehlollipop.workers.dev/?url=";
-  const GD = "https://www.boomlings.com/database/";
+  // The Web Dashers servers (index.html `GD_PROXY_HOSTS` of web-dashers.github.io): `<host>/<page>.php` is the GD server page,
+  // `<host>/audio-proxy?url=<song>` a song. Hosts are tried in order; a host that fails or answers with a web page (a block page)
+  // is skipped for the next one. Add fallback hosts here when Web Dashers lists them again.
+  const GD_PROXY_HOSTS = ["https://gd-proxy.webdashers.workers.dev"];
+  let activeHost = 0;
+  const looksLikePage = (t) => /^\s*<(!doctype|html)/i.test(t);
   for (const [n, f] of [["GJ_button02", "GJ_button_02"], ["loadingCircle", "loadingCircle"], ["GJ_square01", "GJ_square01"], ["GJ_square02", "GJ_square02"], ["GJ_square04", "GJ_square04"], ["GJ_square05", "GJ_square05"]]) window.WD_ASSETS.push([n, `../ref/assets/sprites/${f}.png`]);
 
-  // one form POST to a GD server page through the proxy
+  // one form POST to a GD server page through the Web Dashers servers
   const post = async (path, body) => {
-    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000);
-    try {
-      const r = await fetch(PROXY + GD + path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body, signal: ctrl.signal });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      return await r.text();
-    } finally { clearTimeout(timer); }
+    let last = null;
+    for (let k = 0; k < GD_PROXY_HOSTS.length; k++) {
+      const hi = (activeHost + k) % GD_PROXY_HOSTS.length, host = GD_PROXY_HOSTS[hi].replace(/\/$/, "");
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000);
+      try {
+        const r = await fetch(`${host}/${path}`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body, signal: ctrl.signal });
+        const t = await r.text();
+        if (!r.ok || looksLikePage(t)) throw new Error("HTTP " + r.status + " " + t.slice(0, 80));
+        activeHost = hi;
+        return t;
+      } catch (e) { last = e; } finally { clearTimeout(timer); }
+    }
+    throw last || new Error("no server");
+  };
+  // a song file through the Web Dashers servers' audio proxy
+  const fetchSong = async (url) => {
+    for (let k = 0; k < GD_PROXY_HOSTS.length; k++) {
+      const host = GD_PROXY_HOSTS[(activeHost + k) % GD_PROXY_HOSTS.length].replace(/\/$/, "");
+      try { const r = await fetch(`${host}/audio-proxy?url=${encodeURIComponent(url)}`); if (r.ok) return r; } catch (e) {}
+    }
+    return { ok: false };
   };
   const kv = (str, sep) => { const p = str.split(sep), o = {}; for (let i = 0; i + 1 < p.length; i += 2) o[p[i]] = p[i + 1]; return o; };
   const b64 = (s) => { try { return atob((s || "").replace(/-/g, "+").replace(/_/g, "/")); } catch (e) { return ""; } };
@@ -190,7 +207,7 @@
     if (!songData) {
       const info = await post("getGJSongInfo.php", `songID=${custom}&secret=${SECRET}`);
       const url = decodeURIComponent((info.split("~|~10~|~")[1] || "").split("~|~")[0]);
-      if (url) { const r = await fetch(PROXY + url); if (r.ok) { songData = await r.arrayBuffer(); songPut(custom, songData.slice(0)); } }
+      if (url) { const r = await fetchSong(url); if (r.ok) { songData = await r.arrayBuffer(); songPut(custom, songData.slice(0)); } }
     }
     return songData;
   };
@@ -215,7 +232,7 @@
           if (!songData) {
             const info = await post("getGJSongInfo.php", `songID=${custom}&secret=${SECRET}`);
             const url = decodeURIComponent((info.split("~|~10~|~")[1] || "").split("~|~")[0]);
-            if (url) { const r = await fetch(PROXY + url); if (r.ok) { songData = await r.arrayBuffer(); songPut(custom, songData.slice(0)); } }
+            if (url) { const r = await fetchSong(url); if (r.ok) { songData = await r.arrayBuffer(); songPut(custom, songData.slice(0)); } }
           }
         } else { const e = allLevels()[official]; if (e) { const r = await fetch(`../ref/assets/music/${e[4] || String(e[1]).replaceAll(" ", "")}.mp3`); if (r.ok) songData = await r.arrayBuffer(); } }
       } catch (e) { console.warn("song", e); }

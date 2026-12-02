@@ -1,8 +1,8 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=bcc1fa8";
-import { createEndFx } from "./endfx.js?v=bcc1fa8";
-import { createGL } from "./glr.js?v=bcc1fa8";
-import { showLoading } from "./loading.js?v=bcc1fa8";
+import { AudioFx } from "./audio_fx.js?v=d13c688";
+import { createEndFx } from "./endfx.js?v=d13c688";
+import { createGL } from "./glr.js?v=d13c688";
+import { showLoading } from "./loading.js?v=d13c688";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -781,9 +781,15 @@ async function main() {
       endfx.drawBack(GL);
       // the normal-layer sprites: their vertices are built in wasm (glbuild.rs, the same numbers `GL.frame` computes)
       const ox0 = -camX + shakeX, oy0 = camY + shakeY;
+      if (!GL.canRaw) { // (no 32-bit indices: one call per sprite, as before)
+        let k = 0;
+        for (; k < count; k++) { const o = 40 + tiles + k * 12; if (buf[o + 10] === 1) break; const fr = frames[buf[o]]; if (!fr) continue; GL.frame(fr, buf[o + 1] + ox0, buf[o + 2] + oy0, buf[o + 3], buf[o + 4], buf[o + 5], buf[o + 6], buf[o + 7], buf[o + 8], buf[o + 9]); }
+        firstTop = k;
+      } else {
       const nq = w.wd_gl_build();
       firstTop = w.wd_gl_first_top();
-      if (nq > 0) GL.raw(new Float32Array(w.memory.buffer, w.wd_gl_verts_ptr(), nq * 48), new Uint32Array(w.memory.buffer, w.wd_gl_runs_ptr(), w.wd_gl_runs_len()), glImages);
+      if (nq > 0) GL.raw(new Float32Array(w.memory.buffer, w.wd_gl_verts_ptr(), nq * 32), new Uint32Array(w.memory.buffer, w.wd_gl_runs_ptr(), w.wd_gl_runs_len()), glImages, nq);
+      }
       endfx.drawWall(ox0, oy0, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !w.wd_ui_menu_active() && !window.WD_EDITOR_ON, GL.frame);
       GL.end();
     } else {

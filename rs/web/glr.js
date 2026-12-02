@@ -31,6 +31,7 @@ export function createGL(canvas) {
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
   const runs = []; // { tex, blend, start, count } in quads
+  let idxBuf = null, idxQuads = 0; // the shared quad index buffer of `raw`
   let runStart = 0;
   for (const [loc, n, off] of [[aPos, 2, 0], [aUv, 2, 2], [aCol, 4, 4]]) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, STRIDE * 4, off * 4); }
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND);
@@ -129,19 +130,30 @@ export function createGL(canvas) {
     },
     /** quads built in wasm (`wd_gl_build`: x y u v r g b a per vertex, 6 vertices per quad) and their draw calls [texture, blend, first, count]
      *  as runs of 4; drawn after what was collected so far, in order */
-    raw(verts, runs, images) {
+    raw(verts, runs, images, quads) {
       flush();
       if (!runs.length) return;
+      // 4 vertices per quad: the triangles (0 1 2) (0 2 3) of each come from a shared index buffer, the same triangles as 6 vertices
+      if (!idxBuf) { idxBuf = gl.createBuffer(); }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+      if (quads > idxQuads) {
+        idxQuads = Math.max(quads, idxQuads * 2, 4096);
+        const ix = new Uint32Array(idxQuads * 6);
+        for (let q = 0; q < idxQuads; q++) { const v = q * 4, o = q * 6; ix[o] = v; ix[o + 1] = v + 1; ix[o + 2] = v + 2; ix[o + 3] = v; ix[o + 4] = v + 2; ix[o + 5] = v + 3; }
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
+      }
       gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
       let bl = -1;
       for (let r = 0; r < runs.length; r += 4) {
         const blend = runs[r + 1];
         if (blend !== bl) { if (blend === 1) gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); bl = blend; }
         gl.bindTexture(gl.TEXTURE_2D, texFor(images[runs[r]]).tex);
-        gl.drawArrays(gl.TRIANGLES, runs[r + 2] * 6, runs[r + 3] * 6);
+        gl.drawElements(gl.TRIANGLES, runs[r + 3] * 6, gl.UNSIGNED_INT, runs[r + 2] * 24);
       }
       curTex = null; curBlend = -1;
     },
+    /** whether `raw` can draw (32-bit indices) */
+    canRaw: !!gl.getExtension("OES_element_index_uint"),
     /** a flat-coloured quad given by four corners [x0, y0, ...] */
     quad(pts, color, alpha, additive) {
       setState(white, additive ? 1 : 0);
