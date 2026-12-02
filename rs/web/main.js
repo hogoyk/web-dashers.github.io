@@ -1,8 +1,8 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=967b086";
-import { createEndFx } from "./endfx.js?v=967b086";
-import { createGL } from "./glr.js?v=967b086";
-import { showLoading } from "./loading.js?v=967b086";
+import { AudioFx } from "./audio_fx.js?v=50082f6";
+import { createEndFx } from "./endfx.js?v=50082f6";
+import { createGL } from "./glr.js?v=50082f6";
+import { showLoading } from "./loading.js?v=50082f6";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -651,6 +651,25 @@ async function main() {
     applyOptions();
   };
   addEventListener("pointerdown", () => { if (!ac && !AUTO) ensureAudio(); });
+  // the private-server password box (opened from a hidden spot on the Settings screen): while it is open every key goes to it, and
+  // Escape closes it and keeps a hash of what was typed (no message either way; the server alone knows whether it is right)
+  addEventListener("keydown", (e) => {
+    if (!w.wd_ui_sk_open || !w.wd_ui_sk_open()) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (e.key === "Escape") {
+      const typed = text(w.wd_ui_sk_close());
+      (async () => {
+        try {
+          if (!typed) { localStorage.removeItem("wd_sk"); return; }
+          const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("wd-rs-key:" + typed));
+          localStorage.setItem("wd_sk", Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join(""));
+        } catch (err) {}
+      })();
+      return;
+    }
+    const k = e.key === "Backspace" ? 8 : e.key.length === 1 ? e.key.charCodeAt(0) : 0;
+    if (k) w.wd_ui_key(k);
+  }, true);
   addEventListener("keydown", (e) => { const c = e.key === "Backspace" ? 8 : e.key === "Enter" ? 13 : e.key.length === 1 ? e.key.charCodeAt(0) : 0; if (c) w.wd_ui_key(c); });
   const handleUi = () => {
     for (;;) {

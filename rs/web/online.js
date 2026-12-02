@@ -7,6 +7,11 @@
   // `<host>/audio-proxy?url=<song>` a song. Hosts are tried in order; a host that fails or answers with a web page (a block page)
   // is skipped for the next one. Add fallback hosts here when Web Dashers lists them again.
   const GD_PROXY_HOSTS = ["https://gd-proxy.webdashers.workers.dev"];
+  // the private server (Vercel, server/ of this repo): tried first when a password was entered (Settings, hidden spot right of the panel).
+  // Only a hash of what was typed is kept and sent; the server compares a hash of that with its own secret.
+  const PRIVATE_HOSTS = ["https://wd-rs-gd.vercel.app"];
+  const keyOf = () => { try { return localStorage.getItem("wd_sk") || ""; } catch (e) { return ""; } };
+  const hostList = () => { const k = keyOf(); return (k ? PRIVATE_HOSTS.map((h) => ({ h, k })) : []).concat(GD_PROXY_HOSTS.map((h) => ({ h, k: "" }))); };
   let activeHost = 0;
   const looksLikePage = (t) => /^\s*<(!doctype|html)/i.test(t);
   for (const [n, f] of [["GJ_button02", "GJ_button_02"], ["loadingCircle", "loadingCircle"], ["GJ_square01", "GJ_square01"], ["GJ_square02", "GJ_square02"], ["GJ_square04", "GJ_square04"], ["GJ_square05", "GJ_square05"]]) window.WD_ASSETS.push([n, `../ref/assets/sprites/${f}.png`]);
@@ -14,11 +19,13 @@
   // one form POST to a GD server page through the Web Dashers servers
   const post = async (path, body) => {
     let last = null;
-    for (let k = 0; k < GD_PROXY_HOSTS.length; k++) {
-      const hi = (activeHost + k) % GD_PROXY_HOSTS.length, host = GD_PROXY_HOSTS[hi].replace(/\/$/, "");
+    const hosts = hostList();
+    for (let k = 0; k < hosts.length; k++) {
+      const hi = (activeHost + k) % hosts.length, host = hosts[hi].h.replace(/\/$/, "");
       const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000);
       try {
-        const r = await fetch(`${host}/${path}`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body, signal: ctrl.signal });
+        const headers = { "Content-Type": "application/x-www-form-urlencoded" }; if (hosts[hi].k) headers["X-WD-Key"] = hosts[hi].k;
+        const r = await fetch(`${host}/${path}`, { method: "POST", headers, body, signal: ctrl.signal });
         const t = await r.text();
         if (!r.ok || looksLikePage(t)) throw new Error("HTTP " + r.status + " " + t.slice(0, 80));
         activeHost = hi;
@@ -29,9 +36,10 @@
   };
   // a song file through the Web Dashers servers' audio proxy
   const fetchSong = async (url) => {
-    for (let k = 0; k < GD_PROXY_HOSTS.length; k++) {
-      const host = GD_PROXY_HOSTS[(activeHost + k) % GD_PROXY_HOSTS.length].replace(/\/$/, "");
-      try { const r = await fetch(`${host}/audio-proxy?url=${encodeURIComponent(url)}`); if (r.ok) return r; } catch (e) {}
+    const hosts = hostList();
+    for (let k = 0; k < hosts.length; k++) {
+      const e = hosts[(activeHost + k) % hosts.length], host = e.h.replace(/\/$/, "");
+      try { const r = await fetch(`${host}/audio-proxy?url=${encodeURIComponent(url)}`, e.k ? { headers: { "X-WD-Key": e.k } } : {}); if (r.ok) return r; } catch (err) {}
     }
     return { ok: false };
   };
