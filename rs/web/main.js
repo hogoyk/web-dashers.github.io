@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=d9ccbf4";
-import { createEndFx } from "./endfx.js?v=d9ccbf4";
-import { createGL } from "./glr.js?v=d9ccbf4";
-import { createGLCtx } from "./glctx.js?v=d9ccbf4";
-import { showLoading } from "./loading.js?v=d9ccbf4";
+import { AudioFx } from "./audio_fx.js?v=00d78da";
+import { createEndFx } from "./endfx.js?v=00d78da";
+import { createGL } from "./glr.js?v=00d78da";
+import { createGLCtx } from "./glctx.js?v=00d78da";
+import { showLoading } from "./loading.js?v=00d78da";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -15,7 +15,17 @@ const ctx2d = canvas.getContext("2d"); // the loading screen (and everything, wi
 let ctx = ctx2d; // after loading, with WebGL: GX, which draws into the WebGL canvas (one canvas for level, player, effects, HUD and menus)
 const gcanvas = document.getElementById("g");
 let GL = null;
-try { if (new URLSearchParams(location.search).get("gl") !== "0") GL = createGL(gcanvas, { aa: new URLSearchParams(location.search).get("aa") !== "0" }); } catch (e) { console.warn("WebGL unavailable, drawing everything with canvas 2D", e); }
+// Render scale of the WebGL canvas (the game is always laid out at 1138x640; only the pixels drawn change). `?res=low|med|high|0.25..1`;
+// without it, devices that report 4 GB of memory or less (low-end Chromebooks) draw at 3/4 size (44% fewer pixels to fill).
+const RES = (() => {
+  const r = (params.get("res") || "auto").toLowerCase(), named = { low: 2 / 3, med: 0.75, high: 1 };
+  if (named[r]) return named[r];
+  const v = parseFloat(r); if (v >= 0.25 && v <= 1) return v;
+  return navigator.deviceMemory && navigator.deviceMemory <= 4 ? 0.75 : 1;
+})();
+if (RES < 1) { gcanvas.width = Math.round(1138 * RES); gcanvas.height = Math.round(640 * RES); }
+// MSAA is off unless `?aa=1`: on a weak GPU it is the biggest avoidable cost (every pixel is shaded and stored per sample, then resolved)
+try { if (params.get("gl") !== "0") GL = createGL(gcanvas, { aa: params.get("aa") === "1", w: 1138, h: 640 }); } catch (e) { console.warn("WebGL unavailable, drawing everything with canvas 2D", e); }
 const hud = document.getElementById("hud");
 const W = 1138, H = 640;
 const GX = GL && new URLSearchParams(location.search).get("onecanvas") !== "0" ? createGLCtx(GL, W, H) : null; // test hook: onecanvas=0 keeps the 2D canvas on top

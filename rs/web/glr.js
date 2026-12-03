@@ -69,7 +69,7 @@ export function createGL(canvas, opts = {}) {
     return { tex: t, w: 1, h: 1 };
   })();
 
-  let n = 0, curTex = null, curBlend = -1, W = canvas.width, H = canvas.height, offX = 0, offY = 0;
+  let n = 0, curTex = null, curBlend = -1, W = opts.w || canvas.width, H = opts.h || canvas.height, offX = 0, offY = 0; // W x H: the game's size (the canvas may hold fewer pixels: render scale)
   const closeRun = () => { if (n > runStart && curTex) runs.push({ tex: curTex, blend: curBlend, start: runStart, count: n - runStart }); runStart = n; };
   // additive: Web Dashers adds the (premultiplied) colour once; Geometry Dash (cocos2d) draws additive sprites with (SRC_ALPHA, ONE) on
   // premultiplied textures and opacity-premultiplied vertex colours, so texture alpha and opacity count twice: much fainter soft glows
@@ -118,9 +118,10 @@ export function createGL(canvas, opts = {}) {
   let scissor = null; // [x, y, w, h] in canvas pixels, or null
   const applyScissor = () => {
     if (!scissor) { gl.disable(gl.SCISSOR_TEST); return; }
-    const x0 = Math.floor(scissor[0] + offX), y0 = Math.floor(scissor[1] + offY), x1 = Math.ceil(scissor[0] + scissor[2] + offX), y1 = Math.ceil(scissor[1] + scissor[3] + offY);
+    const kx = canvas.width / W, ky = canvas.height / H; // game units to canvas pixels
+    const x0 = Math.floor((scissor[0] + offX) * kx), y0 = Math.floor((scissor[1] + offY) * ky), x1 = Math.ceil((scissor[0] + scissor[2] + offX) * kx), y1 = Math.ceil((scissor[1] + scissor[3] + offY) * ky);
     gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(Math.max(0, x0), Math.max(0, H - y1), Math.max(0, x1 - Math.max(0, x0)), Math.max(0, y1 - y0));
+    gl.scissor(Math.max(0, x0), Math.max(0, canvas.height - y1), Math.max(0, x1 - Math.max(0, x0)), Math.max(0, y1 - y0));
   };
 
   const api = {
