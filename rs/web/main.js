@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=e9b3a1b";
-import { createEndFx } from "./endfx.js?v=e9b3a1b";
-import { createGL } from "./glr.js?v=e9b3a1b";
-import { createGLCtx } from "./glctx.js?v=e9b3a1b";
-import { showLoading } from "./loading.js?v=e9b3a1b";
+import { AudioFx } from "./audio_fx.js?v=1b68daf";
+import { createEndFx } from "./endfx.js?v=1b68daf";
+import { createGL } from "./glr.js?v=1b68daf";
+import { createGLCtx } from "./glctx.js?v=1b68daf";
+import { showLoading } from "./loading.js?v=1b68daf";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -725,7 +725,7 @@ async function main() {
   };
   // ---- Frame Window: at which ticks (240 per second) a one-tick click of the macro (press, release on the next tick) still works,
   // and putting that click into the macro as a one-tick press. The scan runs on a copy of the level; the game itself is untouched.
-  const FW = { el: null, k: 0, clicks: [], scan: null, sel: -1, radius: 30 };
+  const FW = { el: null, k: 0, clicks: [], scan: null, sel: -1, radius: 30, mode: 0 }; // mode 0: one-tick press, 1: release
   const fwClose = () => { if (FW.el) { FW.el.remove(); FW.el = null; } if (w.wd_fw_clear) w.wd_fw_clear(); };
   const fwLoad = () => {
     const [p, n] = put(MB.json); const c = w.wd_fw_load(p, n);
@@ -739,25 +739,28 @@ async function main() {
     let h = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:18px">Frame Window <span style="opacity:.6;font-size:13px">240 TPS</span></b>${b("x")}✕</button></div>`;
     if (c) {
       h += `<div>Click ${b("prev")}◀</button> <input data-i="k" type="number" min="1" max="${FW.clicks.length}" value="${FW.k + 1}" style="width:56px"> / ${FW.clicks.length} ${b("next")}▶</button> ${b("near")}Nearest to now</button></div>`;
-      h += `<div style="opacity:.8;margin:4px 0">Original: press on tick ${c[0]}, held ${c[1] - c[0]} tick${c[1] - c[0] === 1 ? "" : "s"}${isFinite(c[2]) ? `, x ${c[2]}` : ""}</div>`;
+      h += `<div style="opacity:.8;margin:4px 0">Original: press on tick ${c[0]}, release on tick ${c[1]} (held ${c[1] - c[0]} tick${c[1] - c[0] === 1 ? "" : "s"})${isFinite(c[2]) ? `, x ${c[2]}` : ""}</div>`;
+      const tab = (m, label) => `<button data-a="mode${m}" style="${FW.mode === m ? "background:#b8742c;color:#fff;font-weight:bold" : ""}">${label}</button>`;
+      h += `<div style="margin:6px 0">Check: ${tab(0, "Press (1-tick click)")} ${tab(1, "Release (keep the press)")}</div>`;
       h += `<div>Search ± <input data-i="r" type="number" min="1" max="240" value="${FW.radius}" style="width:56px"> ticks ${b("scan")}Scan</button></div>`;
       const sc = FW.scan;
-      if (sc && sc.k === FW.k) {
+      const ref = FW.mode === 1 ? c[1] : c[0], what = FW.mode === 1 ? "release" : "press";
+      if (sc && sc.k === FW.k && sc.mode === FW.mode) {
         const why = { R: "rejoins the macro on tick ", W: "beats the level on tick ", S: "still alive after the macro ends (tick ", D: "dies on tick " };
         h += `<div style="display:flex;flex-wrap:wrap;gap:2px;margin:8px 0">`;
         [...sc.codes].forEach((code, i) => {
-          const t = sc.lo + i, ok = code !== "D", off = t - c[0], sel = t === FW.sel;
+          const t = sc.lo + i, ok = code !== "D", off = t - ref, sel = t === FW.sel;
           h += `<div data-t="${t}" title="tick ${t} (${off >= 0 ? "+" : ""}${off}): ${why[code]}${sc.ticks[i]}${code === "S" ? ")" : ""}" style="cursor:pointer;min-width:26px;padding:3px 2px;text-align:center;font-size:11px;border-radius:3px;background:${ok ? "#2e9e44" : "#8e2a2a"};${off === 0 ? "box-shadow:inset 0 -3px #fff;" : ""}${sel ? "outline:2px solid #ffd84a;" : ""}">${off >= 0 ? "+" : ""}${off}</div>`;
         });
         h += `</div>`;
         const okT = sc.codes.split("").map((code, i) => code !== "D" ? sc.lo + i : null).filter((t) => t !== null);
-        if (!okT.length) h += `<div>No tick in this range works as a one-tick press.</div>`;
+        if (!okT.length) h += `<div>No tick in this range works${FW.mode === 1 ? " as the release" : " as a one-tick press"}.</div>`;
         else {
           const runs = []; okT.forEach((t) => { const r = runs[runs.length - 1]; if (r && r[1] === t - 1) r[1] = t; else runs.push([t, t]); });
-          const fmt = (t) => (t - c[0] >= 0 ? "+" : "") + (t - c[0]);
-          h += `<div><b>${okT.length}-tick window</b>: ${runs.map((r) => r[0] === r[1] ? fmt(r[0]) : fmt(r[0]) + " to " + fmt(r[1])).join(", ")} <span style="opacity:.6">(relative to the original press; white line = original)</span></div>`;
-          if (FW.sel >= 0) h += `<div style="margin-top:8px">Selected tick ${FW.sel} (${fmt(FW.sel)}) ${b("apply")}Make it a 1-tick press here</button></div>`;
-          else h += `<div style="margin-top:8px;opacity:.8">Click a green tick to pick where the press goes.</div>`;
+          const fmt = (t) => (t - ref >= 0 ? "+" : "") + (t - ref);
+          h += `<div><b>${okT.length}-tick window</b>: ${runs.map((r) => r[0] === r[1] ? fmt(r[0]) : fmt(r[0]) + " to " + fmt(r[1])).join(", ")} <span style="opacity:.6">(relative to the original ${what}; white line = original)</span></div>`;
+          if (FW.sel >= 0) h += `<div style="margin-top:8px">Selected tick ${FW.sel} (${fmt(FW.sel)}) ${b("apply")}${FW.mode === 1 ? "Release here" : "Make it a 1-tick press here"}</button></div>`;
+          else h += `<div style="margin-top:8px;opacity:.8">Click a green tick to pick where the ${what} goes.</div>`;
         }
       }
     }
@@ -767,11 +770,11 @@ async function main() {
   const fwScan = () => {
     fwRender("Scanning…");
     setTimeout(() => {
-      const t0 = performance.now(), s = text(w.wd_fw_scan(FW.k, FW.radius));
+      const t0 = performance.now(), s = text(w.wd_fw_scan(FW.k, FW.radius, FW.mode));
       if (!s) { FW.scan = null; fwRender("The macro dies before this click, so it can't be tested."); return; }
       const [range, codes, ticks] = s.split(";"), [lo, hi] = range.split(",").map(Number);
-      FW.scan = { k: FW.k, lo, hi, codes, ticks: ticks ? ticks.split(",").map(Number) : [] };
-      const c = FW.clicks[FW.k]; FW.sel = codes[c[0] - lo] && codes[c[0] - lo] !== "D" ? c[0] : -1;
+      FW.scan = { k: FW.k, mode: FW.mode, lo, hi, codes, ticks: ticks ? ticks.split(",").map(Number) : [] };
+      const c = FW.clicks[FW.k], ref = FW.mode === 1 ? c[1] : c[0]; FW.sel = codes[ref - lo] && codes[ref - lo] !== "D" ? ref : -1;
       fwRender(`Scanned ${codes.length} ticks in ${Math.round(performance.now() - t0)} ms.`);
     }, 30);
   };
@@ -794,14 +797,15 @@ async function main() {
       else if (act === "next") fwPick(FW.k + 1);
       else if (act === "near") fwPick(fwNearest());
       else if (act === "scan") fwScan();
+      else if (act === "mode0" || act === "mode1") { FW.mode = act === "mode1" ? 1 : 0; FW.sel = -1; fwRender(); }
       else if (act === "apply") {
-        const r = text(w.wd_fw_apply(FW.k, FW.sel));
+        const c0 = FW.clicks[FW.k], mode = FW.mode, r = text(mode === 1 ? w.wd_fw_apply(FW.k, c0[0], FW.sel) : w.wd_fw_apply(FW.k, FW.sel, FW.sel + 1));
         if (r[0] === "!") { fwRender("Couldn't apply: " + r.slice(1)); return; }
         MB.json = r; mbRefresh(true);
         const k = FW.k, t = FW.sel, err = fwLoad();
         if (err) { fwRender(err); return; }
         FW.k = Math.min(k, FW.clicks.length - 1); fwScan();
-        setTimeout(() => fwRender(`Done: click ${k + 1} is now a 1-tick press on tick ${t}. Press Playback in Web Bot to watch it.`), 60);
+        setTimeout(() => fwRender(mode === 1 ? `Done: click ${k + 1} now releases on tick ${t}. Press Playback in Web Bot to watch it.` : `Done: click ${k + 1} is now a 1-tick press on tick ${t}. Press Playback in Web Bot to watch it.`), 60);
       }
     });
     el.addEventListener("change", (e) => {
