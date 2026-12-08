@@ -222,12 +222,24 @@
   const songPut = async (id, buf) => { try { const db = await songDb(); db.transaction("songs", "readwrite").objectStore("songs").put(buf, String(id)); } catch (e) {} };
 
   // a custom song by its Newgrounds id: from the IndexedDB copy, else downloaded through the proxy
+  // (GD 2.2 music library songs, ids from 10000000, are files on the GD CDN; Newgrounds songs get their URL from getGJSongInfo)
+  const LIB_URL = (id) => `https://geometrydashfiles.b-cdn.net/music/${id}.ogg`;
+  const songToast = (msg) => {
+    const d = document.createElement("div"); d.textContent = msg;
+    d.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;background:rgba(0,0,0,.85);color:#fff;padding:8px 14px;border-radius:8px;font:14px system-ui,Arial,sans-serif;pointer-events:none";
+    document.body.appendChild(d); setTimeout(() => d.remove(), 6000);
+  };
   window.__songById = async (custom) => {
+    const id = parseInt(custom) || 0;
     let songData = await songGet(custom);
-    if (!songData) {
-      const info = await post("getGJSongInfo.php", `songID=${custom}&secret=${SECRET}`);
-      const url = decodeURIComponent((info.split("~|~10~|~")[1] || "").split("~|~")[0]);
-      if (url) { const r = await fetchSong(url); if (r.ok) { songData = await r.arrayBuffer(); songPut(custom, songData.slice(0)); } }
+    if (!songData && id > 0) {
+      const urls = [];
+      if (id >= 10000000) urls.push(LIB_URL(id));
+      else {
+        try { const info = await post("getGJSongInfo.php", `songID=${id}&secret=${SECRET}`); const url = decodeURIComponent((info.split("~|~10~|~")[1] || "").split("~|~")[0]); if (url) urls.push(url); } catch (e) { console.warn("song info", e); }
+      }
+      for (const url of urls) { const r = await fetchSong(url); if (r.ok) { songData = await r.arrayBuffer(); songPut(custom, songData.slice(0)); break; } }
+      if (!songData) songToast(keyOf() ? `Couldn't download song ${id} (servers didn't return it).` : `Couldn't download song ${id}: the Web Dashers server is busy and no private-server password is saved.`);
     }
     return songData;
   };
@@ -248,12 +260,7 @@
       let songData = null;
       try {
         if (custom && custom !== "0") {
-          songData = await songGet(custom);
-          if (!songData) {
-            const info = await post("getGJSongInfo.php", `songID=${custom}&secret=${SECRET}`);
-            const url = decodeURIComponent((info.split("~|~10~|~")[1] || "").split("~|~")[0]);
-            if (url) { const r = await fetchSong(url); if (r.ok) { songData = await r.arrayBuffer(); songPut(custom, songData.slice(0)); } }
-          }
+          songData = await window.__songById(custom);
         } else { const e = allLevels()[official]; if (e) { const r = await fetch(`../ref/assets/music/${e[4] || String(e[1]).replaceAll(" ", "")}.mp3`); if (r.ok) songData = await r.arrayBuffer(); } }
       } catch (e) { console.warn("song", e); }
       await window.__playOnline({ id: String(l.id), name: l.name, text, songData, offset });
