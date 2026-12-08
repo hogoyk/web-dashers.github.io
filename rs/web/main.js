@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=a2ebad4";
-import { createEndFx } from "./endfx.js?v=a2ebad4";
-import { createGL } from "./glr.js?v=a2ebad4";
-import { createGLCtx } from "./glctx.js?v=a2ebad4";
-import { showLoading } from "./loading.js?v=a2ebad4";
+import { AudioFx } from "./audio_fx.js?v=7b5b146";
+import { createEndFx } from "./endfx.js?v=7b5b146";
+import { createGL } from "./glr.js?v=7b5b146";
+import { createGLCtx } from "./glctx.js?v=7b5b146";
+import { showLoading } from "./loading.js?v=7b5b146";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -728,6 +728,14 @@ async function main() {
   const FW = { el: null, k: 0, clicks: [], sel: -1, radius: 30, mode: 0, res: {}, resJson: null, all: false, rings: [], lastF: -1 }; // mode 0: one-tick press, 1: release
   // (`res`: the scans of the macro `resJson`, by "click|mode"; they also mark its checked presses / releases for the replay rings)
   const FW_COL = ["#36e2ff", "#ff5fd2"]; // press, release
+  // the frame window of click k: how many ticks in a row around its own press / release still work ("+" when the run reaches the edge of
+  // the searched range, so it may be wider); "0" when its own tick does not work
+  const fwWin = (k, mode) => {
+    const r = FW.res[k + "|" + mode], c = FW.clicks[k]; if (!r || !c) return null;
+    const i0 = c[mode] - r.lo; if (!r.codes[i0] || r.codes[i0] === "D") return "0";
+    let a = i0, b = i0; while (a > 0 && r.codes[a - 1] !== "D") a--; while (b < r.codes.length - 1 && r.codes[b + 1] !== "D") b++;
+    return (b - a + 1) + (a === 0 || b === r.codes.length - 1 ? "+" : "");
+  };
   const fwClose = () => { FW.all = false; if (FW.el) { FW.el.remove(); FW.el = null; } if (w.wd_fw_clear) w.wd_fw_clear(); };
   // replay rings: while the checked macro plays back, a ring at the player on each checked press / release, its tick beside it
   const drawFwRings = () => {
@@ -737,7 +745,7 @@ async function main() {
     if (f < FW.lastF || FW.lastF < 0) FW.lastF = f - 1;
     if (f > FW.lastF) {
       for (let k = 0; k < FW.clicks.length; k++) for (const mode of [0, 1]) {
-        const t = FW.clicks[k][mode]; if (t > FW.lastF && t <= f && FW.res[k + "|" + mode]) FW.rings.push({ wx: w.wd_player_view(0), wy: w.wd_player_view(1), t, col: FW_COL[mode], born: now });
+        const t = FW.clicks[k][mode]; if (t > FW.lastF && t <= f && FW.res[k + "|" + mode]) FW.rings.push({ wx: w.wd_player_view(0), wy: w.wd_player_view(1), t: fwWin(k, mode), col: FW_COL[mode], born: now });
       }
       FW.lastF = f;
     }
@@ -799,11 +807,10 @@ async function main() {
     // every click checked so far: its press and release windows (click one to open it)
     const done = FW.clicks.map((c, k) => [k, FW.res[k + "|0"], FW.res[k + "|1"]]).filter((x) => x[1] || x[2]);
     if (done.length) {
-      const win = (r) => r ? [...r.codes].filter((x) => x !== "D").length : null;
-      const cell = (n, col) => n === null ? `<span style="opacity:.4">–</span>` : `<b style="color:${n <= 2 ? "#ff6b6b" : n <= 5 ? "#ffd84a" : col}">${n}</b>`;
-      h += `<div style="margin-top:10px;border-top:1px solid #b8742c66;padding-top:6px">Checked: ${done.length} of ${FW.clicks.length} clicks <span style="opacity:.6">(window sizes in ticks: <span style="color:${FW_COL[0]}">press</span> / <span style="color:${FW_COL[1]}">release</span>; red = 2 or less)</span></div>`;
+      const cell = (n, col) => n === null ? `<span style="opacity:.4">–</span>` : `<b style="color:${parseInt(n) <= 2 ? "#ff6b6b" : parseInt(n) <= 5 ? "#ffd84a" : col}">${n}</b>`;
+      h += `<div style="margin-top:10px;border-top:1px solid #b8742c66;padding-top:6px">Checked: ${done.length} of ${FW.clicks.length} clicks <span style="opacity:.6">(frame windows in ticks around your own timing: <span style="color:${FW_COL[0]}">press</span> / <span style="color:${FW_COL[1]}">release</span>; red = 2 or less)</span></div>`;
       h += `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:170px;overflow:auto">`;
-      for (const [k, pr, re] of done) h += `<div data-go="${k}" style="cursor:pointer;padding:3px 6px;border-radius:4px;background:${k === FW.k ? "#b8742c88" : "#ffffff14"};font-size:12px">#${k + 1} <span style="opacity:.6">t${FW.clicks[k][0]}</span> ${cell(win(pr), FW_COL[0])}/${cell(win(re), FW_COL[1])}</div>`;
+      for (const [k, pr, re] of done) h += `<div data-go="${k}" style="cursor:pointer;padding:3px 6px;border-radius:4px;background:${k === FW.k ? "#b8742c88" : "#ffffff14"};font-size:12px">#${k + 1} <span style="opacity:.6">t${FW.clicks[k][0]}</span> ${cell(pr ? fwWin(k, 0) : null, FW_COL[0])}/${cell(re ? fwWin(k, 1) : null, FW_COL[1])}</div>`;
       h += `</div>`;
     }
     h += `<div style="margin-top:8px;color:#ffd84a;min-height:1em">${status || ""}</div>`;
