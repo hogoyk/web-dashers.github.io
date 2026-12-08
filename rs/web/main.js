@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=00d78da";
-import { createEndFx } from "./endfx.js?v=00d78da";
-import { createGL } from "./glr.js?v=00d78da";
-import { createGLCtx } from "./glctx.js?v=00d78da";
-import { showLoading } from "./loading.js?v=00d78da";
+import { AudioFx } from "./audio_fx.js?v=58bbb98";
+import { createEndFx } from "./endfx.js?v=58bbb98";
+import { createGL } from "./glr.js?v=58bbb98";
+import { createGLCtx } from "./glctx.js?v=58bbb98";
+import { showLoading } from "./loading.js?v=58bbb98";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -519,7 +519,7 @@ async function main() {
   // ---- input ----
   let held = false;
   // ---- keybinds: gd_keybinds = { action: [KeyboardEvent.code, ...] } with the defaults of `_loadKeybinds`
-  const KB_DEF = { jump: ["Space", "KeyG", "KeyL", "KeyW"], jump2: ["ArrowUp", "KeyH"], pause: [], restart: ["KeyR"], noclip: ["KeyN"], showHitboxes: ["KeyH"], practice: ["KeyP"], startPosPrev: ["KeyQ"], startPosNext: ["KeyE"], saveCheckpoint: ["KeyZ"], deleteCheckpoint: ["KeyX"], editorTab1: ["Digit1"], editorTab2: ["Digit2"], editorTab3: ["Digit3"], editorMoveUp: ["KeyW"], editorMoveLeft: ["KeyA"], editorMoveDown: ["KeyS"], editorMoveRight: ["KeyD"], toggleMusic: ["KeyM"], screenshot: ["F2"], debugMode: ["F1"], zoomIn: ["Equal"], zoomOut: ["Minus"], toggleUI: ["KeyU"] };
+  const KB_DEF = { jump: ["Space", "KeyG", "KeyL", "KeyW"], jump2: ["ArrowUp", "KeyH"], pause: [], restart: ["KeyR"], noclip: ["KeyN"], showHitboxes: ["KeyH"], practice: ["KeyP"], startPosPrev: ["KeyQ"], startPosNext: ["KeyE"], saveCheckpoint: ["KeyZ"], deleteCheckpoint: ["KeyX"], editorTab1: ["Digit1"], editorTab2: ["Digit2"], editorTab3: ["Digit3"], editorMoveUp: ["KeyW"], editorMoveLeft: ["KeyA"], editorMoveDown: ["KeyS"], editorMoveRight: ["KeyD"], toggleMusic: ["KeyM"], screenshot: ["F2"], debugMode: ["F1"], zoomIn: ["Equal"], zoomOut: ["Minus"], toggleUI: ["KeyU"], frameStep: ["KeyF"] };
   const kbCodes = (id) => { try { const m = JSON.parse(localStorage.getItem("gd_keybinds") || "{}") || {}; if (Array.isArray(m[id])) return m[id]; } catch (e) {} return KB_DEF[id] || []; };
   const kbIs = (id, code) => kbCodes(id).includes(code);
   const isJumpKey = (code) => kbIs("jump", code) || kbIs("jump2", code);
@@ -635,7 +635,7 @@ async function main() {
     if (fromEnd) { afx.stopMusic(); fadeTo(1, 400).then(() => { back(); return fadeTo(0, 400); }); } else back();
   };
   const doResume = () => { if (!paused) return; paused = false; w.wd_ui_pause(0, 0, 0, 0, 0); if (ac) ac.resume(); };
-  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3 };
+  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3, frameCounter: 0, frameStepper: 0 };
   let settingsRaw = null, settingsVal = {};
   // number options keep the ranges of their boxes (a stored 0, 1e300 or text would otherwise break the Options page and the sim)
   const NUM_RANGES = { speedHack: [0.1, 10, 1], respawnDelay: [0, 10, 1], cullDistance: [0, 3, 0] };
@@ -657,6 +657,7 @@ async function main() {
     w.wd_set_ldm(saved.enableLDM ? 1 : 0);
     if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(saved.gdLowDetail ? 1 : 0);
     if (w.wd_set_gd_vis) w.wd_set_gd_vis(saved.gdVisuals ? 1 : 0);
+    if (w.wd_set_guides) w.wd_set_guides(saved.enablePortalGuide ? 1 : 0, saved.enableOrbGuide ? 1 : 0);
     w.wd_game_set_hitbox_opts(saved.showHitboxes ? 1 : 0, saved.hitboxTrail ? 1 : 0, saved.hitboxesOnDeath ? 1 : 0);
     w.wd_ui_apply_hud();
     return saved;
@@ -760,6 +761,7 @@ async function main() {
     if (k("screenshot") && !e.repeat) { shotNext = true; e.preventDefault(); }
     if (k("debugMode") && !e.repeat) { toggleSetting("showFPS"); e.preventDefault(); }
     if (k("toggleUI") && !e.repeat && !menuMode) window.__hideUI = !window.__hideUI;
+    if (k("frameStep") && !menuMode && !paused && readSettings().frameStepper) { stepQueue = Math.min(stepQueue + 1, 8); e.preventDefault(); return; }
     if (menuMode || e.repeat) return;
     const st = { ...OPT_DEFAULTS, ...readSettings() };
     if (k("pause") && !sliding && !won) { if (paused) doResume(); else doPause(); }
@@ -1037,6 +1039,7 @@ async function main() {
   const lp = PROF ? (k) => { const n = performance.now(); P[k] = (P[k] ?? 0) * 0.97 + (n - tp) * 0.03; tp = n; } : () => {};
   // the indicators of game-scene.js: "Noclip", accuracy, deaths, CPS and "Botted" in the big font at 40% alpha, and the FPS text in Arial
   let fpsAcc = 0, fpsFrames = 0, fpsStr = "FPS: 0";
+  let stepQueue = 0, stepMuted = false, simDt = 0; // frame stepper: steps asked for with the step key; the music was stopped for it; game time of this frame
   const drawHud = () => {
     const S = readSettings();
     if (S.showFPS) { ctx.save(); ctx.font = "17px Arial"; ctx.fillStyle = "#fff"; ctx.textBaseline = "top"; ctx.fillText(fpsStr, 4, 2); ctx.restore(); }
@@ -1049,7 +1052,9 @@ async function main() {
     if (acc) { t(w.wd_noclip_stat(0).toFixed(2) + "%", 30, 0xffffff); t(w.wd_noclip_stat(1) + " Deaths", 50, 0xffffff); }
     const cpsY = 10 + (nc ? 20 : 0) + (acc ? 40 : 0);
     if (S.showCPS) t(cpsTimes.length + " CPS", cpsY, held && !won && !wasDead ? 0x00ff00 : 0xffffff);
-    if (w.wd_macro_state() === 2 && !paused && !won) t("Botted", cpsY + (S.showCPS ? 20 : 0), 0xff0000);
+    const botted = w.wd_macro_state() === 2 && !paused && !won;
+    if (botted) t("Botted", cpsY + (S.showCPS ? 20 : 0), 0xff0000);
+    if (S.frameCounter) t("Frame " + w.wd_game_frame(), cpsY + (S.showCPS ? 20 : 0) + (botted ? 20 : 0), 0xffffff);
     ctx.restore();
   };
   const loop = (now) => {
@@ -1069,13 +1074,25 @@ async function main() {
           w.wd_render_setup(g1 ? g1.width : 1012, g2 ? 1 : 0, b ? b.height : 0);
         });
       }
-    } else if (!paused) step(dt);
+    } else if (!paused) {
+      // frame stepper: the game only moves when the step key was pressed, one physics frame (1/240 s) per press; no music meanwhile
+      if (readSettings().frameStepper && !menuMode && !sliding && !won) {
+        if (source) { stopSong(); stepMuted = true; }
+        simDt = stepQueue * 1000 / 240;
+        for (; stepQueue > 0; stepQueue--) step(1000 / 240);
+      } else {
+        stepQueue = 0; simDt = dt;
+        if (stepMuted) { stepMuted = false; if (!menuMode && !wasDead) startMusic(musicNow()); }
+        step(dt);
+      }
+    }
+    if (paused || window.WD_EDITOR_ON) simDt = paused ? 0 : dt;
     lp("step");
-    pvStep(paused ? 0 : dt / 1000);
+    pvStep(paused ? 0 : simDt / 1000);
     lp("pvStep");
     if (!won && endfx.active) endfx.reset();
     if (!paused) endfx.update(dt);
-    endfx.portalUpdate(paused ? 0 : dt, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !window.WD_EDITOR_ON && !readSettings().enableLDM);
+    endfx.portalUpdate(paused ? 0 : simDt, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !window.WD_EDITOR_ON && !readSettings().enableLDM);
     if (PROF) { P.meter = w.wd_audio_dbg(0); P.pulse = w.wd_audio_dbg(1); P.nAS = w.wd_audio_dbg(2); P.sc = w.wd_audio_dbg(3); P.ap = w.wd_audio_dbg(8); P.nAnim = w.wd_audio_dbg(9); P.nSaw = w.wd_audio_dbg(10); P.nSpr = w.wd_audio_dbg(11); P.ac = ac ? ac.state : "none"; P.song = !!songBuf; }
     lp("fx");
     const buf = render(); camXUi = buf[0]; camYUi = buf[1];
@@ -1084,7 +1101,7 @@ async function main() {
     wasDead = !!buf[6];
     if (!menuMode) w.wd_ui_hud_update(Math.max(0, Math.min(100, buf[30] * 100)));
     if (!menuMode && !paused) {
-      if (!won) { playTime += dt / 1000; if (held && !wasHeld) jumps++; wasHeld = held; }
+      if (!won) { playTime += simDt / 1000; if (held && !wasHeld) jumps++; wasHeld = held; }
       if (!won && w.wd_game_percent(2)) { won = true; winClock = 0; winStarted = false; } // the player starts flying into the end wall
       // player.js `playEndAnimation` takes 1000 ms; only when it ends (the player has hit the wall) does `_levelComplete` run
       if (won && !winStarted) {
