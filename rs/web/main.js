@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=c8ea8dc";
-import { createEndFx } from "./endfx.js?v=c8ea8dc";
-import { createGL } from "./glr.js?v=c8ea8dc";
-import { createGLCtx } from "./glctx.js?v=c8ea8dc";
-import { showLoading } from "./loading.js?v=c8ea8dc";
+import { AudioFx } from "./audio_fx.js?v=2d3b223";
+import { createEndFx } from "./endfx.js?v=2d3b223";
+import { createGL } from "./glr.js?v=2d3b223";
+import { createGLCtx } from "./glctx.js?v=2d3b223";
+import { showLoading } from "./loading.js?v=2d3b223";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -745,7 +745,7 @@ async function main() {
       if (sc && sc.k === FW.k) {
         const why = { R: "rejoins the macro on tick ", W: "beats the level on tick ", S: "still alive after the macro ends (tick ", D: "dies on tick " };
         h += `<div style="display:flex;flex-wrap:wrap;gap:2px;margin:8px 0">`;
-        sc.codes.forEach((code, i) => {
+        [...sc.codes].forEach((code, i) => {
           const t = sc.lo + i, ok = code !== "D", off = t - c[0], sel = t === FW.sel;
           h += `<div data-t="${t}" title="tick ${t} (${off >= 0 ? "+" : ""}${off}): ${why[code]}${sc.ticks[i]}${code === "S" ? ")" : ""}" style="cursor:pointer;min-width:26px;padding:3px 2px;text-align:center;font-size:11px;border-radius:3px;background:${ok ? "#2e9e44" : "#8e2a2a"};${off === 0 ? "box-shadow:inset 0 -3px #fff;" : ""}${sel ? "outline:2px solid #ffd84a;" : ""}">${off >= 0 ? "+" : ""}${off}</div>`;
         });
