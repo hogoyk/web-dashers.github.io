@@ -1,13 +1,13 @@
 // Private Geometry Dash server proxy for the Web Dashers (Rust) build at hogoyk.github.io/web-dashers.github.io/rs/.
 //   POST /<page>.php        -> https://www.boomlings.com/database/<page>.php (form body passed through)
-//   GET  /audio-proxy?url=  -> the song file (Newgrounds / GD file hosts only)
+//   GET  /audio-proxy?url=  -> the song file (Newgrounds / GD song CDN hosts only)
 // Every request must carry X-WD-Key; its SHA-256 must equal the WD_KEY_HASH environment variable (set in the Vercel project).
 // No secret is in this file. Wrong or missing keys get a plain 404.
 const https = require("https");
 const crypto = require("crypto");
 
 const ORIGINS = new Set(["https://hogoyk.github.io", "http://127.0.0.1:8766", "http://localhost:8766"]);
-const AUDIO_HOST = /^(?:[a-z0-9-]+\.)*(?:ngfiles\.com|newgrounds\.com)$|^geometrydashfiles\.b-cdn\.net$/i;
+const AUDIO_HOST = /^(?:[a-z0-9-]+\.)*(?:ngfiles\.com|newgrounds\.com)$|^geometrydash(?:files|content)\.b-cdn\.net$/i;
 
 function keyOk(req) {
   const want = String(process.env.WD_KEY_HASH || "").trim().toLowerCase();
