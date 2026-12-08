@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=58bbb98";
-import { createEndFx } from "./endfx.js?v=58bbb98";
-import { createGL } from "./glr.js?v=58bbb98";
-import { createGLCtx } from "./glctx.js?v=58bbb98";
-import { showLoading } from "./loading.js?v=58bbb98";
+import { AudioFx } from "./audio_fx.js?v=76f0847";
+import { createEndFx } from "./endfx.js?v=76f0847";
+import { createGL } from "./glr.js?v=76f0847";
+import { createGLCtx } from "./glctx.js?v=76f0847";
+import { showLoading } from "./loading.js?v=76f0847";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -178,7 +178,7 @@ async function main() {
     [["huePickerBackground.png", 252], ["colourPickerBackground.png", 185], ["colourPickerShadow.png", 185], ["colourPickerOverlay.png", 185]].forEach(([fr, sz], k) => {
       const px = grab(fr, sz), p = w.wd_alloc(px.length); new Uint8Array(w.memory.buffer, p, px.length).set(px); w.wd_ed_cp_tex(k, p, px.length);
     }); }
-  for (const [name, file] of [["GJ_MenuBeta", "GJ_MenuBeta"], ["square04_001", "square04_001"], ["GJ_button01", "GJ_button_01"], ["sliderBar", "sliderBar"], ["sliderBar2", "sliderBar2"], ["slidergroove2", "slidergroove2"], ["GJ_square67", "GJ_square67"], ["GJ_button05", "GJ_button_05"], ["GJ_button02", "GJ_button_02"], ["square01_001", "square01_001"], ["GJ_square01", "GJ_square01"]].map(([n, f]) => [n, `../ref/assets/sprites/${f}.png`]).concat(window.WD_ASSETS || [])) { const img = await loadImage(file).catch(() => null); if (img) { standalone[name] = img; const [p, l] = put("/" + name); w.wd_ui_size(p, l, img.width, img.height); } }
+  for (const [name, file] of [["GJ_MenuBeta", "GJ_MenuBeta"], ["square04_001", "square04_001"], ["GJ_button01", "GJ_button_01"], ["sliderBar", "sliderBar"], ["sliderBar2", "sliderBar2"], ["slidergroove2", "slidergroove2"], ["GJ_square67", "GJ_square67"], ["GJ_button05", "GJ_button_05"], ["GJ_button02", "GJ_button_02"], ["square01_001", "square01_001"], ["GJ_square01", "GJ_square01"], ...["macroBot", "importMacro", "playbackMacro", "stopPlayback", "recordMacro", "stopRecord"].map((n) => [n, n])].map(([n, f]) => [n, `../ref/assets/sprites/${f}.png`]).concat(window.WD_ASSETS || [])) { const img = await loadImage(file).catch(() => null); if (img) { standalone[name] = img; const [p, l] = put("/" + name); w.wd_ui_size(p, l, img.width, img.height); } }
   const fonts = {};
   for (const name of ["bigFont", "goldFont"]) {
     const [fnt, img] = await Promise.all([loadText(`../ref/assets/fonts/${name}.fnt`), loadImage(`../ref/assets/fonts/${name}.png`)]);
@@ -675,6 +675,54 @@ async function main() {
     applyOptions();
   };
   addEventListener("pointerdown", () => { if (!ac && !AUTO) ensureAudio(); });
+  // ---- the macro bot popup (game-scene.js `_buildMacroPopup`): the macro is kept here as JSON ({ meta, frames }), the bot itself runs in wasm ----
+  const MB = { json: null, name: "", sig: "" };
+  const mbState = () => w.wd_macro_state(); // 0 idle, 1 recording, 2 playing
+  const mbRefresh = (force) => {
+    if (!w.wd_ui_macro_open()) return;
+    const st = mbState(), sig = st + "|" + !!MB.json + "|" + MB.name;
+    if (!force && sig === MB.sig) return; MB.sig = sig;
+    const [p, n] = put(MB.name); w.wd_ui_macro_refresh(MB.json ? 1 : 0, p, n, st);
+  };
+  setInterval(() => mbRefresh(false), 200); // playback can end by itself
+  const mbSetName = (name) => { MB.name = name; if (MB.json) { try { const o = JSON.parse(MB.json); o.meta = { ...(o.meta || {}), name }; MB.json = JSON.stringify(o); } catch (e) {} } const [p, n] = put(name); w.wd_macro_set_name(p, n); };
+  const E = window.WD_EVENTS;
+  E['Pop("MacroOpen", 0)'] = () => mbRefresh(true);
+  E['Pop("Macro", 1)'] = () => { if (!MB.json) return; const r = prompt("New name", MB.name); if (r && r.trim()) mbSetName(r.trim()); mbRefresh(true); };
+  E['Pop("Macro", 2)'] = () => { // import a .wbgdr2 (JSON) file
+    if (mbState()) return;
+    const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".wbgdr2";
+    inp.onchange = async (e) => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      try { const o = JSON.parse(await f.text()); if (!Array.isArray(o.frames)) o.frames = []; const name = (o.meta && o.meta.name) || f.name.replace(/\.[^/.]+$/, ""); o.meta = { ...(o.meta || {}), name }; MB.json = JSON.stringify(o); MB.name = name; }
+      catch (err) { alert("Failed to import: " + err.message); }
+      mbRefresh(true);
+    };
+    inp.click();
+  };
+  E['Pop("Macro", 3)'] = () => { // export
+    if (mbState() || !MB.json) return;
+    let pretty = MB.json; try { pretty = JSON.stringify(JSON.parse(MB.json), null, 2); } catch (e) {}
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([pretty], { type: "application/json" }));
+    a.download = ((MB.name ? MB.name + ".wbgdr2" : "level_" + LEVEL_ID + ".gdr")).replace(/[^\w.\-]+/g, "_"); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  E['Pop("Macro", 4)'] = () => { // create (a new, empty macro)
+    if (mbState() || MB.json) return;
+    const name = prompt("Enter macro name");
+    if (name) { MB.json = JSON.stringify({ meta: { author: "Web Dashers", level: "level_" + LEVEL_ID, version: 2, name }, frames: [] }); MB.name = name; }
+    mbRefresh(true);
+  };
+  E['Pop("Macro", 5)'] = () => { // playback on/off
+    const st = mbState(); if (st === 1 || !MB.json) return;
+    if (st === 2) w.wd_macro_stop_playback(); else { const [p, n] = put(MB.json); w.wd_macro_play(p, n); }
+    mbRefresh(true);
+  };
+  E['Pop("Macro", 6)'] = () => { // record on/off
+    const st = mbState(); if (st === 2 || !MB.json) return;
+    if (st === 1) { MB.json = text(w.wd_macro_stop_recording()); }
+    else { const [p, n] = put("level_" + LEVEL_ID); w.wd_macro_record(p, n); mbSetName(MB.name); }
+    mbRefresh(true);
+  };
   // the private-server password box (opened from a hidden spot on the Settings screen): while it is open every key goes to it, and
   // Escape closes it and keeps a hash of what was typed (no message either way; the server alone knows whether it is right)
   addEventListener("keydown", (e) => {
