@@ -224,22 +224,44 @@
   // a custom song by its Newgrounds id: from the IndexedDB copy, else downloaded through the proxy
   // (GD 2.2 music library songs, ids from 10000000, are files on the GD CDN; Newgrounds songs get their URL from getGJSongInfo)
   const LIB_URL = (id) => `https://geometrydashfiles.b-cdn.net/music/${id}.ogg`;
-  const songToast = (msg) => {
+  // a message at the bottom; with `pickId`, a button to use an audio file from this computer as that song (kept like a download)
+  const songToast = (msg, pickId) => {
     const d = document.createElement("div"); d.textContent = msg;
-    d.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;background:rgba(0,0,0,.85);color:#fff;padding:8px 14px;border-radius:8px;font:14px system-ui,Arial,sans-serif;pointer-events:none";
-    document.body.appendChild(d); setTimeout(() => d.remove(), 6000);
+    d.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;background:rgba(0,0,0,.88);color:#fff;padding:8px 14px;border-radius:8px;font:14px system-ui,Arial,sans-serif;max-width:90vw;" + (pickId ? "" : "pointer-events:none");
+    for (const ev of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend", "keydown"]) d.addEventListener(ev, (e) => e.stopPropagation());
+    let timer = setTimeout(() => d.remove(), pickId ? 15000 : 6000);
+    if (pickId) {
+      const b = document.createElement("button"); b.textContent = "Use a file from my computer…"; b.style.cssText = "margin-left:10px;cursor:pointer";
+      b.onclick = () => {
+        const inp = document.createElement("input"); inp.type = "file"; inp.accept = "audio/*,.mp3,.ogg,.wav,.m4a";
+        inp.onchange = async () => {
+          const f = inp.files && inp.files[0]; if (!f) return;
+          await songPut(pickId, await f.arrayBuffer());
+          clearTimeout(timer); d.textContent = `Saved "${f.name}" as song ${pickId}. Restart the level (or open it again) to hear it.`; timer = setTimeout(() => d.remove(), 8000);
+        };
+        inp.click();
+      };
+      d.appendChild(b);
+    }
+    document.body.appendChild(d);
   };
   window.__songById = async (custom) => {
     const id = parseInt(custom) || 0;
     let songData = await songGet(custom);
     if (!songData && id > 0) {
-      const urls = [];
+      const urls = []; let gone = false;
       if (id >= 10000000) urls.push(LIB_URL(id));
       else {
-        try { const info = await post("getGJSongInfo.php", `songID=${id}&secret=${SECRET}`); const url = decodeURIComponent((info.split("~|~10~|~")[1] || "").split("~|~")[0]); if (url) urls.push(url); } catch (e) { console.warn("song info", e); }
+        try {
+          const info = (await post("getGJSongInfo.php", `songID=${id}&secret=${SECRET}`)).trim();
+          if (/^-\d+$/.test(info)) gone = true; // -1 / -2: GD has no file for it (not allowed in GD, or removed)
+          const url = decodeURIComponent((info.split("~|~10~|~")[1] || "").split("~|~")[0]); if (url) urls.push(url);
+        } catch (e) { console.warn("song info", e); }
+        urls.push(`https://geometrydashcontent.b-cdn.net/songs/${id}.mp3`); // GD's own copy of Newgrounds songs
       }
       for (const url of urls) { const r = await fetchSong(url); if (r.ok) { songData = await r.arrayBuffer(); songPut(custom, songData.slice(0)); break; } }
-      if (!songData) songToast(keyOf() ? `Couldn't download song ${id} (servers didn't return it).` : `Couldn't download song ${id}: the Web Dashers server is busy and no private-server password is saved.`);
+      if (!songData) songToast(gone ? `Song ${id} isn't available from Geometry Dash (not allowed in GD or removed), so it can't be downloaded.`
+        : keyOf() ? `Couldn't download song ${id} (servers didn't return it).` : `Couldn't download song ${id}: the Web Dashers server is busy and no private-server password is saved.`, id);
     }
     return songData;
   };

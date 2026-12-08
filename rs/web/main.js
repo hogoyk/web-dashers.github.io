@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=7b5b146";
-import { createEndFx } from "./endfx.js?v=7b5b146";
-import { createGL } from "./glr.js?v=7b5b146";
-import { createGLCtx } from "./glctx.js?v=7b5b146";
-import { showLoading } from "./loading.js?v=7b5b146";
+import { AudioFx } from "./audio_fx.js?v=4276e71";
+import { createEndFx } from "./endfx.js?v=4276e71";
+import { createGL } from "./glr.js?v=4276e71";
+import { createGLCtx } from "./glctx.js?v=4276e71";
+import { showLoading } from "./loading.js?v=4276e71";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
