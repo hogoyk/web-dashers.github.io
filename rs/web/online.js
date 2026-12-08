@@ -36,11 +36,22 @@
     }
     throw last || new Error("no server");
   };
-  // a song file through the audio proxy: the Web Dashers servers, then the private one
+  // a song file through the audio proxy: the private server first (when its password is kept), then the Web Dashers servers.
+  // An answer only counts when it is audio (not an error or block page, not a few bytes).
   const fetchSong = async (url) => {
-    for (const e of hostList()) {
+    url = String(url).replace(/^http:\/\//i, "https://");
+    const list = hostList(), order = list.filter((e) => e.k).concat(list.filter((e) => !e.k));
+    for (const e of order) {
       const host = e.h.replace(/\/$/, "");
-      try { const r = await fetch(`${host}/audio-proxy?url=${encodeURIComponent(url)}`, e.k ? { headers: { "X-WD-Key": e.k } } : {}); if (r.ok) return r; } catch (err) {}
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 60000);
+      try {
+        const r = await fetch(`${host}/audio-proxy?url=${encodeURIComponent(url)}`, { signal: ctrl.signal, ...(e.k ? { headers: { "X-WD-Key": e.k } } : {}) });
+        if (!r.ok || /text\/html|json/i.test(r.headers.get("content-type") || "")) continue;
+        const buf = await r.arrayBuffer();
+        if (buf.byteLength < 8192) continue;
+        lastServer = e.name;
+        return { ok: true, arrayBuffer: async () => buf };
+      } catch (err) {} finally { clearTimeout(timer); }
     }
     return { ok: false };
   };

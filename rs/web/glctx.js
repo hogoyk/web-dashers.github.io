@@ -37,15 +37,16 @@ export function createGLCtx(GL, W, H) {
   const textCache = new Map(); let measureCtx = null;
   const measure = () => (measureCtx || (measureCtx = document.createElement("canvas").getContext("2d")));
   const textCanvas = (str) => {
-    const key = st.font + "|" + st.fill + "|" + str;
+    const ts = window.__wdTextScale || 1; // drawn at the canvas's pixel density (1080p: 1.69x), shown at game size
+    const key = st.font + "|" + st.fill + "|" + ts + "|" + str;
     let e = textCache.get(key);
     if (e) { textCache.delete(key); textCache.set(key, e); return e; }
     const mc = measure(); mc.font = st.font;
     const tm = mc.measureText(str);
     const asc = Math.ceil(tm.actualBoundingBoxAscent || parseFloat(st.font) || 10) + 2, desc = Math.ceil(tm.actualBoundingBoxDescent || 3) + 2;
     const w = Math.max(1, Math.ceil(tm.width) + 4), h = Math.max(1, asc + desc);
-    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
-    const g = cv.getContext("2d"); g.font = st.font; g.fillStyle = st.fill; g.textBaseline = "alphabetic"; g.fillText(str, 2, asc);
+    const cv = document.createElement("canvas"); cv.width = Math.ceil(w * ts); cv.height = Math.ceil(h * ts);
+    const g = cv.getContext("2d"); g.scale(ts, ts); g.font = st.font; g.fillStyle = st.fill; g.textBaseline = "alphabetic"; g.fillText(str, 2, asc);
     e = { cv, w, h, asc, width: tm.width, fontAsc: tm.fontBoundingBoxAscent ?? asc - 2, fontDesc: tm.fontBoundingBoxDescent ?? desc - 2 };
     textCache.set(key, e);
     if (textCache.size > 300) { const k0 = textCache.keys().next().value; textCache.delete(k0); }
@@ -156,7 +157,7 @@ export function createGLCtx(GL, W, H) {
       if (al === "center") ox = -e.width / 2; else if (al === "right" || al === "end") ox = -e.width;
       let oy = 0; const bl = st.baseline; // y of the alphabetic baseline relative to the given y
       if (bl === "top" || bl === "hanging") oy = e.fontAsc; else if (bl === "middle") oy = (e.fontAsc - e.fontDesc) / 2; else if (bl === "bottom" || bl === "ideographic") oy = -e.fontDesc;
-      GL.imageRect(e.cv, 0, 0, e.w, e.h, x + ox - 2, y + oy - e.asc, e.w, e.h, st.m, -1, st.alpha, st.op);
+      GL.imageRect(e.cv, 0, 0, e.cv.width, e.cv.height, x + ox - 2, y + oy - e.asc, e.w, e.h, st.m, -1, st.alpha, st.op);
     },
     measureText(str) { const mc = measure(); mc.font = st.font; return mc.measureText(str); },
     getImageData() { return { data: new Uint8ClampedArray(4), width: 1, height: 1 }; },

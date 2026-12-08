@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=72deff9";
-import { createEndFx } from "./endfx.js?v=72deff9";
-import { createGL } from "./glr.js?v=72deff9";
-import { createGLCtx } from "./glctx.js?v=72deff9";
-import { showLoading } from "./loading.js?v=72deff9";
+import { AudioFx } from "./audio_fx.js?v=c8ea8dc";
+import { createEndFx } from "./endfx.js?v=c8ea8dc";
+import { createGL } from "./glr.js?v=c8ea8dc";
+import { createGLCtx } from "./glctx.js?v=c8ea8dc";
+import { showLoading } from "./loading.js?v=c8ea8dc";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -635,7 +635,7 @@ async function main() {
     if (fromEnd) { afx.stopMusic(); fadeTo(1, 400).then(() => { back(); return fadeTo(0, 400); }); } else back();
   };
   const doResume = () => { if (!paused) return; paused = false; w.wd_ui_pause(0, 0, 0, 0, 0); if (ac) ac.resume(); };
-  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3, frameCounter: 0, frameStepper: 0 };
+  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3, frameCounter: 0, frameStepper: 0, hd1080: 0 };
   let settingsRaw = null, settingsVal = {};
   // number options keep the ranges of their boxes (a stored 0, 1e300 or text would otherwise break the Options page and the sim)
   const NUM_RANGES = { speedHack: [0.1, 10, 1], respawnDelay: [0, 10, 1], cullDistance: [0, 3, 0] };
@@ -1197,7 +1197,15 @@ async function main() {
     if (S.frameCounter) t("Frame " + w.wd_game_frame(), cpsY + (S.showCPS ? 20 : 0) + (botted ? 20 : 0), 0xffffff);
     ctx.restore();
   };
+  // the 1080p option (Options > Performance): the WebGL canvas holds 1920x1080 pixels instead of 1138x640 (or the auto render scale)
+  const applyRes = () => {
+    if (!GL) return;
+    const k = readSettings().hd1080 ? 1080 / 640 : RES, cw = Math.round(1138 * k), ch = Math.round(640 * k);
+    if (gcanvas.width !== cw || gcanvas.height !== ch) { gcanvas.width = cw; gcanvas.height = ch; }
+    window.__wdTextScale = Math.max(1, k);
+  };
   const loop = (now) => {
+    applyRes();
     if (PROF) { tp = performance.now(); P.frame = (P.frame ?? 16) * 0.97 + (now - last) * 0.03; }
     if (clicks.length && ++tick % 6 === 0 && clickIdx < clicks.length) { const x = clicks[clickIdx++], y = clicks[clickIdx++]; w.wd_ui_pointer(0, x, y); w.wd_ui_pointer(2, x, y); }
     const dt = Math.min(100, Math.max(0, now - last)); last = now; { const ep = readSettings().enableParticles; window.enableParticles = ep !== false && ep !== 0 && ep !== "0"; }
