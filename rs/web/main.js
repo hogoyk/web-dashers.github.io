@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=4276e71";
-import { createEndFx } from "./endfx.js?v=4276e71";
-import { createGL } from "./glr.js?v=4276e71";
-import { createGLCtx } from "./glctx.js?v=4276e71";
-import { showLoading } from "./loading.js?v=4276e71";
+import { AudioFx } from "./audio_fx.js?v=0b7e130";
+import { createEndFx } from "./endfx.js?v=0b7e130";
+import { createGL } from "./glr.js?v=0b7e130";
+import { createGLCtx } from "./glctx.js?v=0b7e130";
+import { showLoading } from "./loading.js?v=0b7e130";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -723,30 +723,139 @@ async function main() {
     else { const [p, n] = put("level_" + LEVEL_ID); w.wd_macro_record(p, n); mbSetName(MB.name); }
     mbRefresh(true);
   };
-  // ---- Frame Window: at which ticks (240 per second) a one-tick click of the macro (press, release on the next tick) still works,
-  // and putting that click into the macro as a one-tick press. The scan runs on a copy of the level; the game itself is untouched.
-  const FW = { el: null, k: 0, clicks: [], sel: -1, radius: 30, mode: 0, res: {}, resJson: null, all: false, rings: [], lastF: -1 }; // mode 0: one-tick press, 1: release
-  // (`res`: the scans of the macro `resJson`, by "click|mode"; they also mark its checked presses / releases for the replay rings)
+  // ---- Frame Windows (Web Bot), counted like nangd's: every press and every release is an input of its own; its window is how many
+  // ticks (240 per second) in a row it can go on with every other input where the macro has it. Wave / ship presses move with the
+  // release kept; other modes' clicks are taps, moved as a whole. The checks run on a copy of the level; the game itself is untouched.
+  const FW = { el: null, clicks: [], ev: [], sel: 0, pick: -1, res: {}, resJson: null, all: false, tightOnly: true, legend: false, rings: [], lastF: -1 };
   const FW_COL = ["#36e2ff", "#ff5fd2"]; // press, release
-  // the frame window of click k: how many ticks in a row around its own press / release still work ("+" when the run reaches the edge of
-  // the searched range, so it may be wider); "0" when its own tick does not work
-  const fwWin = (k, mode) => {
-    const r = FW.res[k + "|" + mode], c = FW.clicks[k]; if (!r || !c) return null;
-    const i0 = c[mode] - r.lo; if (!r.codes[i0] || r.codes[i0] === "D") return "0";
-    let a = i0, b = i0; while (a > 0 && r.codes[a - 1] !== "D") a--; while (b < r.codes.length - 1 && r.codes[b + 1] !== "D") b++;
-    return (b - a + 1) + (a === 0 || b === r.codes.length - 1 ? "+" : "");
-  };
+  const FW_MAX = 12, FW_RADIUS = 16;
+  const MODE_NAME = { cube: "Cube", ship: "Ship", ball: "Ball", ufo: "UFO", wave: "Wave", robot: "Robot", spider: "Spider", swing: "Swing" };
+  const fwKey = (e) => e.k + "|" + e.kind;
   const fwClose = () => { FW.all = false; if (FW.el) { FW.el.remove(); FW.el = null; } if (w.wd_fw_clear) w.wd_fw_clear(); };
-  // replay rings: while the checked macro plays back, a ring at the player on each checked press / release, its tick beside it
+  const fwLoad = () => {
+    const [p, n] = put(MB.json); const c = w.wd_fw_load(p, n);
+    if (c < 0) { FW.clicks = []; FW.ev = []; return c === -1 ? "Open a level first." : "This macro can't be read."; }
+    FW.clicks = text(w.wd_fw_clicks()).split(";").filter(Boolean).map((s) => { const a = s.split(","); return { p: +a[0], r: +a[1], x: +a[2], hold: a[3] === "1", mode: a[4] }; });
+    FW.ev = []; FW.clicks.forEach((c, k) => { FW.ev.push({ k, kind: 0, tick: c.p }); FW.ev.push({ k, kind: 1, tick: c.r }); });
+    if (FW.resJson !== MB.json) { FW.res = {}; FW.resJson = MB.json; }
+    return FW.clicks.length ? "" : "This macro has no clicks yet (record it first).";
+  };
+  // one input checked into `FW.res`; false when the macro dies before it
+  const fwCheck = (e) => {
+    const s = text(w.wd_fw_scan(e.k, e.kind, FW_RADIUS)); if (!s) return false;
+    const [range, codes, ticks, dep, alt] = s.split(";"), [lo, hi, orig] = range.split(",").map(Number);
+    FW.res[fwKey(e)] = { lo, hi, orig, codes, ticks: ticks ? ticks.split(",").map(Number) : [], dep: new Set(dep ? dep.split(",").map(Number) : []), alt: alt ? alt.split(",").map((x) => x.split(":").map(Number)) : [] };
+    return true;
+  };
+  // the window of a checked input in nangd's notation: { text, size, tight, lines (plain English) }
+  const fwBadge = (e) => {
+    const r = FW.res[fwKey(e)]; if (!r) return null;
+    const ok = (t) => t >= r.lo && t <= r.hi && r.codes[t - r.lo] !== "D", code = (t) => r.codes[t - r.lo];
+    const lines = [];
+    if (!ok(r.orig)) return { text: "0", size: 0, tight: true, lines: ["The macro's own timing doesn't work when re-simulated here, so this input can't be measured."] };
+    let a = r.orig, b = r.orig; while (ok(a - 1)) a--; while (ok(b + 1)) b++;
+    const size = b - a + 1, edge = a === r.lo || b === r.hi;
+    if (size > FW_MAX || (edge && size >= FW_MAX)) return { text: FW_MAX + "+", size, tight: false, lines: [`More than ${FW_MAX} ticks: plenty of room.`] };
+    let t = "" + size; const suf = [];
+    lines.push(`${size} tick${size === 1 ? "" : "s"} work in a row (ticks ${a}–${b}${size > 1 ? `, your timing is ${r.orig - a + 1} of ${size}` : ""}).`);
+    let rec = false; for (let x = a; x <= b; x++) if (code(x) === "V") rec = true;
+    if (rec) { suf.push("^"); lines.push("^ Recovery window: some of these ticks don't get back onto the macro's exact path, but survive past the next inputs (how ship / wave windows are counted)."); }
+    // disconnected: more working ticks right past a 1-2 tick gap (OOXOO)
+    let lo2 = a, hi2 = b, bad = 0;
+    for (;;) { if (ok(lo2 - 2) && !ok(lo2 - 1)) { lo2 -= 2; bad++; while (ok(lo2 - 1)) lo2--; } else if (ok(lo2 - 3) && !ok(lo2 - 1) && !ok(lo2 - 2)) { lo2 -= 3; bad += 2; while (ok(lo2 - 1)) lo2--; } else break; }
+    for (;;) { if (ok(hi2 + 2) && !ok(hi2 + 1)) { hi2 += 2; bad++; while (ok(hi2 + 1)) hi2++; } else if (ok(hi2 + 3) && !ok(hi2 + 1) && !ok(hi2 + 2)) { hi2 += 3; bad += 2; while (ok(hi2 + 1)) hi2++; } else break; }
+    if (bad) { const n = hi2 - lo2 + 1 - bad; t = "" + n; suf.push("-"); lines.push(`- Disconnected: ${n} working ticks across ticks ${lo2}–${hi2}, with ${bad} tick${bad > 1 ? "s" : ""} in between that die${bad > 1 ? "" : "s"}.`); }
+    if (r.dep.size) { suf.push("~"); lines.push(`~ Dependent: ${r.dep.size} more tick${r.dep.size > 1 ? "s" : ""} (${[...r.dep].sort((x, y) => x - y).join(", ")}) work if you also move the next input, which then has less room.`); }
+    const alts = r.alt.filter(([, n], i, all) => n !== size && all.findIndex(([, m]) => m === n) === i);
+    if (alts.length) { t = size + "/" + alts.map(([, n]) => n).join("/"); lines.push(`Alternating: ${alts.map(([d, n]) => `${n} if the input before is 1 tick ${d < 0 ? "early" : "late"}`).join(", ")} (frame-based physics shifts it).`); }
+    return { text: t + suf.join(""), size, tight: true, lines };
+  };
+  const fwColor = (n) => n <= 2 ? "#ff5a5a" : n <= 4 ? "#ff9f43" : n <= 7 ? "#ffd84a" : "#5ee07a";
+  const fwNearest = () => { const f = w.wd_game_frame(); let best = 0; FW.ev.forEach((e, i) => { if (Math.abs(e.tick - f) < Math.abs(FW.ev[best].tick - f)) best = i; }); return best; };
+  const fwRender = (status) => {
+    const el = FW.el; if (!el) return;
+    const b = (a, label, style) => `<button data-a="${a}" style="cursor:pointer;padding:5px 10px;border-radius:6px;border:1px solid #b8742c;background:${style || "#3a230f"};color:#fff;font:inherit">${label}</button>`;
+    let h = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><div><b style="font-size:19px">Frame Windows</b> <span style="opacity:.6">· 240 ticks per second</span></div>${b("x", "✕")}</div>`;
+    if (!FW.ev.length) { el.innerHTML = h + `<div style="color:#ffd84a">${status || ""}</div>`; return; }
+    const checked = FW.ev.filter((e) => FW.res[fwKey(e)]), badges = checked.map(fwBadge), tight = badges.filter((x) => x && x.tight);
+    h += `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${FW.all ? b("stop", "Stop", "#7a2a2a") : b("all", checked.length ? "Check all again" : "Check all timings", "#b8742c")} ${b("near", "Jump to where I paused")} <label style="cursor:pointer"><input type="checkbox" data-i="tight" ${FW.tightOnly ? "checked" : ""}> only tight inputs (${FW_MAX} ticks or less)</label></div>`;
+    if (FW.all) h += `<div style="margin-top:8px;height:8px;background:#ffffff1a;border-radius:4px"><div style="height:8px;width:${Math.round(100 * checked.length / FW.ev.length)}%;background:#b8742c;border-radius:4px"></div></div>`;
+    if (checked.length) {
+      const sizes = tight.map((x) => x.size).filter((n) => n > 0);
+      h += `<div style="margin-top:8px;opacity:.85">Checked ${checked.length} of ${FW.ev.length} inputs · <b>${tight.length}</b> tight${sizes.length ? ` · tightest: <b style="color:${fwColor(Math.min(...sizes))}">${Math.min(...sizes)} tick${Math.min(...sizes) > 1 ? "s" : ""}</b>` : ""}</div>`;
+    }
+    // the input list
+    h += `<div style="margin-top:8px;max-height:200px;overflow:auto;border:1px solid #b8742c55;border-radius:6px"><table style="width:100%;border-collapse:collapse;font-size:13px">`;
+    h += `<tr style="position:sticky;top:0;background:#24150a;text-align:left"><th style="padding:4px 6px">Input</th><th>Tick</th><th>Mode</th><th style="text-align:right;padding-right:8px">Window</th></tr>`;
+    let shown = 0;
+    FW.ev.forEach((e, i) => {
+      const bd = fwBadge(e); if (FW.tightOnly && bd && !bd.tight) return; shown++;
+      const c = FW.clicks[e.k], col = FW_COL[e.kind];
+      h += `<tr data-ev="${i}" style="cursor:pointer;${i === FW.sel ? "background:#b8742c55;" : ""}border-top:1px solid #ffffff10"><td style="padding:4px 6px"><span style="color:${col}">●</span> ${e.kind ? "Release" : "Press"} #${e.k + 1}</td><td>${e.tick}</td><td style="opacity:.75">${MODE_NAME[c.mode] || c.mode}</td>`;
+      h += `<td style="text-align:right;padding-right:8px">${bd ? `<b style="display:inline-block;min-width:34px;text-align:center;padding:1px 6px;border-radius:9px;background:${bd.tight ? fwColor(bd.size) : "#ffffff22"};color:${bd.tight ? "#111" : "#fff"}">${bd.text}</b>` : `<span style="opacity:.4">not checked</span>`}</td></tr>`;
+    });
+    if (!shown) h += `<tr><td colspan="4" style="padding:8px;opacity:.7">No tight inputs${FW.tightOnly ? ` (untick "only tight inputs" to see all)` : ""}.</td></tr>`;
+    h += `</table></div>`;
+    // the selected input
+    const e = FW.ev[FW.sel];
+    if (e) {
+      const c = FW.clicks[e.k], r = FW.res[fwKey(e)], bd = fwBadge(e), what = e.kind ? "release" : "press", col = FW_COL[e.kind];
+      h += `<div style="margin-top:12px;padding:10px;border-radius:8px;background:#ffffff0d">`;
+      h += `<div style="font-size:15px"><span style="color:${col}">●</span> <b>${e.kind ? "Release" : "Press"} #${e.k + 1}</b> on tick ${e.tick} · ${MODE_NAME[c.mode] || c.mode}${e.kind === 0 ? (c.hold ? " (held: the release stays where it is when the press moves)" : " (tap: moves as a whole)") : ""} ${b("one", r ? "Check again" : "Check this input")}</div>`;
+      if (bd) {
+        h += `<div style="margin-top:8px;font-size:22px;font-weight:bold;color:${bd.tight ? fwColor(bd.size) : "#fff"}">${bd.text} <span style="font-size:14px;font-weight:normal;color:#fff;opacity:.8">frame window</span></div>`;
+        h += bd.lines.map((l) => `<div style="margin-top:3px">${l}</div>`).join("");
+        h += `<div style="display:flex;flex-wrap:wrap;gap:2px;margin:10px 0 4px">`;
+        [...r.codes].forEach((code, i) => {
+          const t = r.lo + i, off = t - r.orig, dep = r.dep.has(t), bg = code === "D" ? (dep ? "#3c6fd6" : "#7d2626") : code === "V" ? "#c9a227" : "#2e9e44";
+          const why = { R: "gets back onto the macro's path", W: "beats the level", S: "survives to the end", V: "survives past the next inputs (recovery)", D: dep ? "works only if you move the next input" : "dies" }[code];
+          h += `<div data-t="${t}" title="tick ${t} (${off >= 0 ? "+" : ""}${off}): ${why}" style="cursor:pointer;min-width:28px;padding:4px 2px;text-align:center;font-size:11px;border-radius:4px;background:${bg};${off === 0 ? "box-shadow:inset 0 -3px #fff;" : ""}${t === FW.pick ? "outline:2px solid #fff;" : ""}">${off >= 0 ? "+" : ""}${off}</div>`;
+        });
+        h += `</div><div style="font-size:12px;opacity:.7"><span style="color:#2e9e44">■</span> works <span style="color:#c9a227">■</span> recovers <span style="color:#3c6fd6">■</span> works if the next input moves <span style="color:#7d2626">■</span> dies · white line = your timing · click a tick to move the ${what} there</div>`;
+        if (FW.pick >= 0) {
+          const off = FW.pick - e.tick;
+          h += `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">Tick ${FW.pick} (${off >= 0 ? "+" : ""}${off}): ${b("move", `Move the ${what} here`, "#2e6e34")}${e.kind === 0 && !c.hold ? " " + b("tap", "Make it a 1-tick tap here", "#2e6e34") : ""}</div>`;
+        }
+      }
+      h += `</div>`;
+    }
+    h += `<div style="margin-top:8px">${b("legend", FW.legend ? "Hide what the symbols mean" : "What do the symbols mean?")}</div>`;
+    if (FW.legend) h += `<div style="margin-top:6px;font-size:12.5px;line-height:1.5;opacity:.9">
+      <b>4</b> — the input works on 4 ticks in a row, every other input where it is.<br>
+      <b>4^</b> recovery — ship / wave: some ticks don't get back onto the exact path but survive past the next inputs.<br>
+      <b>4-</b> disconnected — 4 working ticks with a dying tick between them (like O O X O O).<br>
+      <b>4~</b> dependent — at least 4; more ticks work if you also move the next input (which then gets less room).<br>
+      <b>2/3</b> alternating — 2 normally, 3 when the input before is 1 tick off (frame-based physics).<br>
+      Colours: <span style="color:#ff5a5a">1–2</span> · <span style="color:#ff9f43">3–4</span> · <span style="color:#ffd84a">5–7</span> · <span style="color:#5ee07a">8–12</span>. Inputs with more than ${FW_MAX} ticks are hidden.<br>
+      During Playback, tight checked inputs get a ring with their window: <span style="color:${FW_COL[0]}">press</span>, <span style="color:${FW_COL[1]}">release</span>.</div>`;
+    h += `<div style="margin-top:8px;color:#ffd84a;min-height:1em">${status || ""}</div>`;
+    el.innerHTML = h;
+    const row = el.querySelector(`[data-ev="${FW.sel}"]`); if (row && FW.scrollSel) { row.scrollIntoView({ block: "nearest" }); FW.scrollSel = false; }
+  };
+  const fwOne = () => {
+    fwRender("Checking…");
+    setTimeout(() => { const t0 = performance.now(); const ok = fwCheck(FW.ev[FW.sel]); FW.pick = -1; fwRender(ok ? `Checked in ${Math.round(performance.now() - t0)} ms.` : "The macro dies before this input, so it can't be checked."); }, 20);
+  };
+  const fwAll = () => {
+    FW.all = true; FW.res = {}; FW.resJson = MB.json; let i = 0, failed = 0; const t0 = performance.now();
+    const step = () => {
+      if (!FW.all || !FW.el) { FW.all = false; fwRender(`Stopped after ${i} of ${FW.ev.length} inputs.`); return; }
+      const end = performance.now() + 40;
+      while (i < FW.ev.length && performance.now() < end) { if (!fwCheck(FW.ev[i])) failed++; i++; }
+      if (i < FW.ev.length) { fwRender(`Checking… ${i} / ${FW.ev.length} inputs`); setTimeout(step, 0); return; }
+      FW.all = false;
+      fwRender(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s${failed ? ` (${failed} couldn't be checked: the macro dies before them)` : ""}. Press Playback in Web Bot to see the rings.`);
+    };
+    fwRender("Checking…"); setTimeout(step, 20);
+  };
+  // replay rings: while the checked macro plays back, a ring at the player on each tight checked input, its window beside it
   const drawFwRings = () => {
     const playing = !menuMode && mbState() === 2 && FW.resJson && MB.json === FW.resJson;
     if (!playing) { FW.rings.length = 0; FW.lastF = -1; return; }
     const f = w.wd_game_frame(), now = performance.now();
     if (f < FW.lastF || FW.lastF < 0) FW.lastF = f - 1;
     if (f > FW.lastF) {
-      for (let k = 0; k < FW.clicks.length; k++) for (const mode of [0, 1]) {
-        const t = FW.clicks[k][mode]; if (t > FW.lastF && t <= f && FW.res[k + "|" + mode]) FW.rings.push({ wx: w.wd_player_view(0), wy: w.wd_player_view(1), t: fwWin(k, mode), col: FW_COL[mode], born: now });
-      }
+      for (const e of FW.ev) if (e.tick > FW.lastF && e.tick <= f) { const bd = fwBadge(e); if (bd && bd.tight) FW.rings.push({ wx: w.wd_player_view(0), wy: w.wd_player_view(1), label: bd.text, col: FW_COL[e.kind], born: now }); }
       FW.lastF = f;
     }
     if (!FW.rings.length) return;
@@ -761,134 +870,49 @@ async function main() {
       ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.stroke();
       ctx.lineWidth = 1.5; ctx.strokeStyle = "#ffffff"; ctx.globalAlpha = a * 0.6;
       ctx.beginPath(); ctx.arc(x, y, rad - 4, 0, Math.PI * 2); ctx.stroke();
-      ctx.globalAlpha = a; ctx.fillStyle = "#000000"; ctx.fillText(String(r.t), x + rad + 8, y + 2);
-      ctx.fillStyle = r.col; ctx.fillText(String(r.t), x + rad + 6, y);
+      ctx.globalAlpha = a; ctx.fillStyle = "#000000"; ctx.fillText(r.label, x + rad + 8, y + 2);
+      ctx.fillStyle = r.col; ctx.fillText(r.label, x + rad + 6, y);
     }
     ctx.restore();
   };
-  const fwLoad = () => {
-    const [p, n] = put(MB.json); const c = w.wd_fw_load(p, n);
-    if (c < 0) { FW.clicks = []; return c === -1 ? "Open a level first." : "This macro can't be read."; }
-    FW.clicks = text(w.wd_fw_clicks()).split(";").filter(Boolean).map((s) => s.split(",").map(Number));
-    if (FW.resJson !== MB.json) { FW.res = {}; FW.resJson = MB.json; }
-    return FW.clicks.length ? "" : "This macro has no clicks yet (record it first).";
-  };
-  const fwRender = (status) => {
-    const el = FW.el; if (!el) return;
-    const c = FW.clicks[FW.k], b = (h) => `<button data-a="${h}">`;
-    let h = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:18px">Frame Window <span style="opacity:.6;font-size:13px">240 TPS</span></b>${b("x")}✕</button></div>`;
-    if (c) {
-      h += `<div>Click ${b("prev")}◀</button> <input data-i="k" type="number" min="1" max="${FW.clicks.length}" value="${FW.k + 1}" style="width:56px"> / ${FW.clicks.length} ${b("next")}▶</button> ${b("near")}Nearest to now</button></div>`;
-      h += `<div style="opacity:.8;margin:4px 0">Original: press on tick ${c[0]}, release on tick ${c[1]} (held ${c[1] - c[0]} tick${c[1] - c[0] === 1 ? "" : "s"})${isFinite(c[2]) ? `, x ${c[2]}` : ""}</div>`;
-      const tab = (m, label) => `<button data-a="mode${m}" style="${FW.mode === m ? "background:#b8742c;color:#fff;font-weight:bold" : ""}">${label}</button>`;
-      h += `<div style="margin:6px 0">Check: ${tab(0, "Press (1-tick click)")} ${tab(1, "Release (keep the press)")}</div>`;
-      h += `<div>Search ± <input data-i="r" type="number" min="1" max="240" value="${FW.radius}" style="width:56px"> ticks ${b("scan")}Scan</button> ${FW.all ? b("stop") + "Stop</button>" : b("all") + "Check all timings</button>"}</div>`;
-      const sc = FW.res[FW.k + "|" + FW.mode];
-      const ref = FW.mode === 1 ? c[1] : c[0], what = FW.mode === 1 ? "release" : "press";
-      if (sc) {
-        const why = { R: "rejoins the macro on tick ", W: "beats the level on tick ", S: "still alive after the macro ends (tick ", D: "dies on tick " };
-        h += `<div style="display:flex;flex-wrap:wrap;gap:2px;margin:8px 0">`;
-        [...sc.codes].forEach((code, i) => {
-          const t = sc.lo + i, ok = code !== "D", off = t - ref, sel = t === FW.sel;
-          h += `<div data-t="${t}" title="tick ${t} (${off >= 0 ? "+" : ""}${off}): ${why[code]}${sc.ticks[i]}${code === "S" ? ")" : ""}" style="cursor:pointer;min-width:26px;padding:3px 2px;text-align:center;font-size:11px;border-radius:3px;background:${ok ? "#2e9e44" : "#8e2a2a"};${off === 0 ? "box-shadow:inset 0 -3px #fff;" : ""}${sel ? "outline:2px solid #ffd84a;" : ""}">${off >= 0 ? "+" : ""}${off}</div>`;
-        });
-        h += `</div>`;
-        const okT = sc.codes.split("").map((code, i) => code !== "D" ? sc.lo + i : null).filter((t) => t !== null);
-        if (!okT.length) h += `<div>No tick in this range works${FW.mode === 1 ? " as the release" : " as a one-tick press"}.</div>`;
-        else {
-          const runs = []; okT.forEach((t) => { const r = runs[runs.length - 1]; if (r && r[1] === t - 1) r[1] = t; else runs.push([t, t]); });
-          const fmt = (t) => (t - ref >= 0 ? "+" : "") + (t - ref);
-          h += `<div><b>${okT.length}-tick window</b>: ${runs.map((r) => r[0] === r[1] ? fmt(r[0]) : fmt(r[0]) + " to " + fmt(r[1])).join(", ")} <span style="opacity:.6">(relative to the original ${what}; white line = original)</span></div>`;
-          if (FW.sel >= 0) h += `<div style="margin-top:8px">Selected tick ${FW.sel} (${fmt(FW.sel)}) ${b("apply")}${FW.mode === 1 ? "Release here" : "Make it a 1-tick press here"}</button></div>`;
-          else h += `<div style="margin-top:8px;opacity:.8">Click a green tick to pick where the ${what} goes.</div>`;
-        }
-      }
-    }
-    // every click checked so far: its press and release windows (click one to open it)
-    const done = FW.clicks.map((c, k) => [k, FW.res[k + "|0"], FW.res[k + "|1"]]).filter((x) => x[1] || x[2]);
-    if (done.length) {
-      const cell = (n, col) => n === null ? `<span style="opacity:.4">–</span>` : `<b style="color:${parseInt(n) <= 2 ? "#ff6b6b" : parseInt(n) <= 5 ? "#ffd84a" : col}">${n}</b>`;
-      h += `<div style="margin-top:10px;border-top:1px solid #b8742c66;padding-top:6px">Checked: ${done.length} of ${FW.clicks.length} clicks <span style="opacity:.6">(frame windows in ticks around your own timing: <span style="color:${FW_COL[0]}">press</span> / <span style="color:${FW_COL[1]}">release</span>; red = 2 or less)</span></div>`;
-      h += `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:170px;overflow:auto">`;
-      for (const [k, pr, re] of done) h += `<div data-go="${k}" style="cursor:pointer;padding:3px 6px;border-radius:4px;background:${k === FW.k ? "#b8742c88" : "#ffffff14"};font-size:12px">#${k + 1} <span style="opacity:.6">t${FW.clicks[k][0]}</span> ${cell(pr ? fwWin(k, 0) : null, FW_COL[0])}/${cell(re ? fwWin(k, 1) : null, FW_COL[1])}</div>`;
-      h += `</div>`;
-    }
-    h += `<div style="margin-top:8px;color:#ffd84a;min-height:1em">${status || ""}</div>`;
-    el.innerHTML = h;
-  };
-  // one scan into `FW.res`; false when the macro dies before that click
-  const fwScanOne = (k, mode) => {
-    const s = text(w.wd_fw_scan(k, FW.radius, mode));
-    if (!s) return false;
-    const [range, codes, ticks] = s.split(";"), [lo, hi] = range.split(",").map(Number);
-    FW.res[k + "|" + mode] = { lo, hi, codes, ticks: ticks ? ticks.split(",").map(Number) : [] };
-    return true;
-  };
-  const fwSelRef = () => { const sc = FW.res[FW.k + "|" + FW.mode], c = FW.clicks[FW.k], ref = FW.mode === 1 ? c[1] : c[0]; FW.sel = sc && sc.codes[ref - sc.lo] && sc.codes[ref - sc.lo] !== "D" ? ref : -1; };
-  const fwScan = () => {
-    fwRender("Scanning…");
-    setTimeout(() => {
-      const t0 = performance.now();
-      if (!fwScanOne(FW.k, FW.mode)) { fwRender("The macro dies before this click, so it can't be tested."); return; }
-      fwSelRef();
-      fwRender(`Scanned in ${Math.round(performance.now() - t0)} ms.`);
-    }, 30);
-  };
-  // every press and release of the macro, in tick order (each scan continues the playback where the last one left it)
-  const fwAll = () => {
-    FW.all = true; let i = 0, failed = 0; const n = FW.clicks.length * 2, t0 = performance.now();
-    const step = () => {
-      if (!FW.all || !FW.el) { FW.all = false; fwRender(`Stopped after ${Math.floor(i / 2)} clicks.`); return; }
-      const end = performance.now() + 40;
-      while (i < n && performance.now() < end) { if (!fwScanOne(i >> 1, i & 1)) failed++; i++; }
-      if (i < n) { fwRender(`Checking… ${Math.floor(i / 2)} / ${FW.clicks.length} clicks`); setTimeout(step, 0); return; }
-      FW.all = false; fwSelRef();
-      fwRender(`Checked all ${FW.clicks.length} clicks in ${((performance.now() - t0) / 1000).toFixed(1)} s${failed ? ` (${failed / 2 | 0} couldn't be tested: the macro dies before them)` : ""}. Play the macro back to see the rings.`);
-    };
-    step();
-  };
-  const fwPick = (k) => { FW.k = Math.max(0, Math.min(FW.clicks.length - 1, k)); fwSelRef(); fwRender(); };
-  const fwNearest = () => { const f = w.wd_game_frame(); let best = 0; FW.clicks.forEach((c, i) => { if (Math.abs(c[0] - f) < Math.abs(FW.clicks[best][0] - f)) best = i; }); return best; };
   E['Pop("Macro", 7)'] = () => {
     if (!MB.json) { alert("Load, create or record a macro first."); return; }
     if (mbState() === 1) { alert("Stop recording first."); return; }
     fwClose();
     const el = FW.el = document.createElement("div");
-    el.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9999;width:min(720px,94vw);max-height:90vh;overflow:auto;background:rgba(20,12,6,.94);border:2px solid #b8742c;border-radius:10px;padding:14px 16px;color:#fff;font:14px system-ui,Arial,sans-serif;box-shadow:0 8px 30px #000a";
+    el.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9999;width:min(760px,95vw);max-height:92vh;overflow:auto;background:rgba(22,13,6,.96);border:2px solid #b8742c;border-radius:12px;padding:14px 16px;color:#fff;font:14px 'Segoe UI',system-ui,Arial,sans-serif;box-shadow:0 10px 40px #000c";
     for (const ev of ["keydown", "keyup", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend", "wheel"]) el.addEventListener(ev, (e) => e.stopPropagation());
-    el.addEventListener("click", (e) => {
-      const a = e.target.closest("[data-a]"), t = e.target.closest("[data-t]"), go = e.target.closest("[data-go]");
-      if (go) { FW.k = +go.dataset.go; fwSelRef(); fwRender(); return; }
-      if (t) { const sc = FW.res[FW.k + "|" + FW.mode], v = +t.dataset.t, i = v - sc.lo; if (sc.codes[i] !== "D") { FW.sel = v; fwRender(); } else fwRender(`That tick dies.`); return; }
+    el.addEventListener("click", (ev) => {
+      const a = ev.target.closest("[data-a]"), t = ev.target.closest("[data-t]"), row = ev.target.closest("[data-ev]");
+      if (row) { FW.sel = +row.dataset.ev; FW.pick = -1; fwRender(); return; }
+      if (t) { const e = FW.ev[FW.sel], r = FW.res[fwKey(e)], v = +t.dataset.t; if (r.codes[v - r.lo] !== "D") { FW.pick = v; fwRender(); } else fwRender(r.dep.has(v) ? "That tick only works if you also move the next input." : "That tick dies."); return; }
       if (!a) return;
       const act = a.dataset.a;
       if (act === "x") fwClose();
-      else if (act === "prev") fwPick(FW.k - 1);
-      else if (act === "next") fwPick(FW.k + 1);
-      else if (act === "near") fwPick(fwNearest());
-      else if (act === "scan") fwScan();
       else if (act === "all") fwAll();
       else if (act === "stop") FW.all = false;
-      else if (act === "mode0" || act === "mode1") { FW.mode = act === "mode1" ? 1 : 0; fwSelRef(); fwRender(); }
-      else if (act === "apply") {
-        const c0 = FW.clicks[FW.k], mode = FW.mode, r = text(mode === 1 ? w.wd_fw_apply(FW.k, c0[0], FW.sel) : w.wd_fw_apply(FW.k, FW.sel, FW.sel + 1));
-        if (r[0] === "!") { fwRender("Couldn't apply: " + r.slice(1)); return; }
-        MB.json = r; mbRefresh(true);
-        const k = FW.k, t = FW.sel, err = fwLoad();
-        if (err) { fwRender(err); return; }
-        FW.k = Math.min(k, FW.clicks.length - 1); fwScan();
-        setTimeout(() => fwRender(mode === 1 ? `Done: click ${k + 1} now releases on tick ${t}. Press Playback in Web Bot to watch it.` : `Done: click ${k + 1} is now a 1-tick press on tick ${t}. Press Playback in Web Bot to watch it.`), 60);
+      else if (act === "one") fwOne();
+      else if (act === "legend") { FW.legend = !FW.legend; fwRender(); }
+      else if (act === "near") { FW.sel = fwNearest(); FW.pick = -1; FW.scrollSel = true; fwRender(); }
+      else if (act === "move" || act === "tap") {
+        const e = FW.ev[FW.sel], c = FW.clicks[e.k], t = FW.pick;
+        const [np, nr] = act === "tap" ? [t, t + 1] : e.kind === 1 ? [c.p, t] : c.hold ? [t, c.r] : [t, t + (c.r - c.p)];
+        const res = text(w.wd_fw_apply(e.k, np, nr));
+        if (res[0] === "!") { fwRender("Couldn't do that: " + res.slice(1)); return; }
+        const keep = FW.res; MB.json = res; mbRefresh(true);
+        const err = fwLoad(); if (err) { fwRender(err); return; }
+        FW.res = keep; FW.resJson = MB.json; // the rest of the macro is unchanged: keep those results, re-check the inputs around this one
+        for (const x of FW.ev) if (Math.abs(x.k - e.k) <= 1) { delete FW.res[fwKey(x)]; fwCheck(x); }
+        FW.sel = Math.min(FW.sel, FW.ev.length - 1); FW.pick = -1;
+        fwRender(act === "tap" ? `Done: press #${e.k + 1} is now a 1-tick tap on tick ${t}. Press Playback in Web Bot to watch it.` : `Done: the ${e.kind ? "release" : "press"} of #${e.k + 1} is now on tick ${t}. Press Playback in Web Bot to watch it.`);
       }
     });
-    el.addEventListener("change", (e) => {
-      const i = e.target.dataset && e.target.dataset.i;
-      if (i === "k") fwPick((+e.target.value || 1) - 1);
-      else if (i === "r") { FW.radius = Math.max(1, Math.min(240, +e.target.value || 30)); fwRender(); }
-    });
+    el.addEventListener("change", (ev) => { if (ev.target.dataset && ev.target.dataset.i === "tight") { FW.tightOnly = ev.target.checked; fwRender(); } });
     document.body.appendChild(el);
     const err = fwLoad();
-    if (!err) { FW.k = fwNearest(); fwSelRef(); }
-    fwRender(err || "Pick the click, then Scan. Starts on the click nearest to where you paused.");
+    if (!err) { FW.sel = fwNearest(); FW.scrollSel = true; }
+    FW.pick = -1;
+    fwRender(err || (Object.keys(FW.res).length ? "" : "Press “Check all timings” to measure every press and release, or pick one and check just that."));
   };
   // the private-server password box (opened from a hidden spot on the Settings screen): while it is open every key goes to it, and
   // Escape closes it and keeps a hash of what was typed (no message either way; the server alone knows whether it is right)
