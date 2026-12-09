@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=ed45d3a";
-import { createEndFx } from "./endfx.js?v=ed45d3a";
-import { createGL } from "./glr.js?v=ed45d3a";
-import { createGLCtx } from "./glctx.js?v=ed45d3a";
-import { showLoading } from "./loading.js?v=ed45d3a";
+import { AudioFx } from "./audio_fx.js?v=b242b90";
+import { createEndFx } from "./endfx.js?v=b242b90";
+import { createGL } from "./glr.js?v=b242b90";
+import { createGLCtx } from "./glctx.js?v=b242b90";
+import { showLoading } from "./loading.js?v=b242b90";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -779,7 +779,7 @@ async function main() {
   const fwColor = (n) => n <= 2 ? "#ff5a5a" : n <= 4 ? "#ff9f43" : n <= 7 ? "#ffd84a" : "#5ee07a";
   const fwNearest = () => { const f = w.wd_game_frame(); let best = 0; FW.ev.forEach((e, i) => { if (Math.abs(e.tick - f) < Math.abs(FW.ev[best].tick - f)) best = i; }); return best; };
   // ---- Hitbox trail → real GD: a copy of the level (.gmd, for GDShare's import) with the macro's path drawn in as no-touch objects in GD
-  // units (Web Dashers' world is GD × 2). Everything sits on editor layer 9 and in group 9999; the colours are level colour channels
+  // units (Web Dashers' world is GD × 2). Everything sits on an editor layer the level doesn't use (9 or the next free one) and in group 9999; the colours are level colour channels
   // the level doesn't use. Light: centre path + boxes on every input; Normal: + a hitbox every 6 ticks; Full: a hitbox every tick.
   const b64u = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_"); };
   const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
@@ -802,7 +802,9 @@ async function main() {
     const cols = [col(chRed, 255, 40, 40, 0.55), col(chBlue, 60, 110, 255, 0.85), col(chPath, 255, 230, 60, 1), col(chPress, 54, 226, 255, 1), col(chRel, 255, 95, 210, 1), col(chDead, 255, 255, 255, 1)].join("|");
     header = /kS38,/.test(header) ? header.replace(/kS38,([^,]*)/, (m, v) => "kS38," + v.split("|").filter((e) => e && !free.includes(+((e.match(/(?:^|_)6_(\d+)/) || [])[1]))).concat(cols).join("|")) : header + ",kS38," + cols;
     const f2 = (n) => +n.toFixed(2);
-    const base = `20,9,57,9999,24,9,25,100,64,1,67,1,96,1,121,1`;
+    const layers = new Set(); for (const m of body.matchAll(/,(?:20|61),(\d+)/g)) layers.add(+m[1]);
+    let layer = 9; while (layers.has(layer)) layer++;
+    const base = `20,${layer},57,9999,24,9,25,100,64,1,67,1,96,1,121,1`;
     const obj = (id, x, y, ch, sc, extra) => `1,${id},2,${f2(x)},3,${f2(y)},21,${ch},${sc !== 1 ? `32,${sc},128,${sc},129,${sc},` : ""}${base}${extra || ""}`;
     const box = (x, y, half, ch) => obj(467, x, y, ch, f2(half / 15)); // 467 = the outline-only block, 30 units at scale 1
     const label = (x, y, txt, ch) => `1,914,2,${f2(x)},3,${f2(y)},21,${ch},32,0.35,128,0.35,129,0.35,31,${btoa(txt).replace(/\+/g, "-").replace(/\//g, "_")},${base}`;
@@ -833,7 +835,7 @@ async function main() {
     const gmd = `<?xml version="1.0"?><plist version="1.0" gjver="2.0"><dict><k>kCEK</k><i>4</i><k>k2</k><s>${xmlEsc(name)}</s><k>k4</k><s>${await gdEncode(lvl)}</s><k>k13</k><t />${song}<k>k21</k><i>2</i><k>k50</k><i>45</i></dict></plist>`;
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([gmd], { type: "application/xml" }));
     a.download = name.replace(/[^\w.\-]+/g, "_") + ".gmd"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    return { objects: out.length, file: a.download };
+    return { objects: out.length, file: a.download, layer };
   };
   const fwRender = (status) => {
     const el = FW.el; if (!el) return;
@@ -957,7 +959,7 @@ async function main() {
       else if (act === "one") fwOne();
       else if (act === "gd") {
         fwRender("Building the GD level…");
-        fwTrailGmd(FW.dens || "normal").then((r) => fwRender(`Saved <b>${r.file}</b> (${r.objects} trail objects). In Geometry Dash: My Levels → GDShare's import button → pick the file → open it in the editor. The trail is in group 9999 on editor layer 9 (switch to layer 9 to see only the trail): yellow dots = the path, cyan = presses, pink = releases, with the tick and frame window above each; red/blue boxes = the hitbox.`)).catch((err) => fwRender("Couldn't build it: " + err.message));
+        fwTrailGmd(FW.dens || "normal").then((r) => fwRender(`Saved <b>${r.file}</b> (${r.objects} trail objects). In Geometry Dash: My Levels → GDShare's import button → pick the file → open it in the editor. The trail is in group 9999 on editor layer ${r.layer}, which nothing else in your level uses (switch to layer ${r.layer} to see only the trail; to remove it, select everything there and delete): yellow dots = the path, cyan = presses, pink = releases, with the tick and frame window above each; red/blue boxes = the hitbox.`)).catch((err) => fwRender("Couldn't build it: " + err.message));
       }
       else if (act === "legend") { FW.legend = !FW.legend; fwRender(); }
       else if (act === "near") { FW.sel = fwNearest(); FW.pick = -1; FW.scrollSel = true; fwRender(); }
