@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=0b7e130";
-import { createEndFx } from "./endfx.js?v=0b7e130";
-import { createGL } from "./glr.js?v=0b7e130";
-import { createGLCtx } from "./glctx.js?v=0b7e130";
-import { showLoading } from "./loading.js?v=0b7e130";
+import { AudioFx } from "./audio_fx.js?v=ed45d3a";
+import { createEndFx } from "./endfx.js?v=ed45d3a";
+import { createGL } from "./glr.js?v=ed45d3a";
+import { createGLCtx } from "./glctx.js?v=ed45d3a";
+import { showLoading } from "./loading.js?v=ed45d3a";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -113,7 +113,7 @@ async function main() {
   const loadLevel = async (id) => loadLevelText(id, await loadText(`../ref/assets/levels/${id}.txt`));
   window.__WD.loadLevelText = (...a) => loadLevelText(...a); // test hook
   const loadLevelText = async (id, levelText) => {
-    LEVEL_ID = id;
+    LEVEL_ID = id; window.__levelText = levelText; if (window.__levelNext) { window.__levelName = window.__levelNext.name; window.__levelSongId = window.__levelNext.song; window.__levelNext = null; } else { window.__levelName = ""; window.__levelSongId = 0; }
     { let ldm = 0, gdl = 0; try { const st = JSON.parse(localStorage.getItem("gd_settings") || "{}"); ldm = st.enableLDM ? 1 : 0; gdl = st.gdLowDetail ? 1 : 0; } catch (e) {} w.wd_set_ldm(ldm); if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(gdl); try { const gv = JSON.parse(localStorage.getItem("gd_settings") || "{}").gdVisuals ? 1 : 0; if (w.wd_set_gd_vis) w.wd_set_gd_vis(gv); if (GL && GL.setGdAdditive) GL.setGdAdditive(gv); } catch (e) {} } // Low Detail Mode (and GD Low Detail) count from the moment the level is built
     w.wd_set_official(/^\d{5,}$/.test(id) ? 0 : 1);
     w.wd_visual_seed((Math.random() * 4294967295) >>> 0);
@@ -155,7 +155,7 @@ async function main() {
       await fadeTo(1, 150); w.wd_on_close(); if (w.wd_em_close) w.wd_em_close(); window.__createdPlayId = info.created || null; // a created level: quitting goes back to its level view // `_closePlayMenu(false, restart)`: the screen goes black in 150 ms, then the scene restarts into the level
       window.__songData = info.songData || null; songBuf = null;
       await ensureAudio(); if (ac && !songBuf && window.__songData) { try { songBuf = await ac.decodeAudioData(window.__songData.slice(0)); } catch (e) { songBuf = null; } }
-      await loadLevelText(info.id, info.text); w.wd_menu_mode(0);
+      window.__levelNext = { name: info.name, song: info.song || 0 }; await loadLevelText(info.id, info.text); w.wd_menu_mode(0);
       loadingLevel = false; startPlaying(); fadeA = 0; fade = null; // the restarted scene has no cover
     } finally { loadingLevel = false; fade = null; fadeA = 0; }
   };
@@ -700,12 +700,18 @@ async function main() {
     };
     inp.click();
   };
-  E['Pop("Macro", 3)'] = () => { // export
-    if (mbState() || !MB.json) return;
+  const mbDownload = () => {
+    if (!MB.json) return;
     let pretty = MB.json; try { pretty = JSON.stringify(JSON.parse(MB.json), null, 2); } catch (e) {}
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([pretty], { type: "application/json" }));
     a.download = ((MB.name ? MB.name + ".wbgdr2" : "level_" + LEVEL_ID + ".gdr")).replace(/[^\w.\-]+/g, "_"); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
+  E['Pop("Macro", 3)'] = () => { if (!mbState()) mbDownload(); }; // export
+  E['Pop("Macro", 8)'] = () => mbDownload(); // "Save Macro" on the level-complete screen
+  // recording stops by itself when the level is beaten, so the finished run is kept (leaving the level and coming back restarts
+  // the recording, which used to throw the winning run away)
+  window.__mbWin = () => { if (mbState() === 1) { MB.json = text(w.wd_macro_stop_recording()); if (FW.resJson !== MB.json) FW.res = {}; mbRefresh(true); } };
+  window.__mbHas = () => !!MB.json;
   E['Pop("Macro", 4)'] = () => { // create (a new, empty macro)
     if (mbState() || MB.json) return;
     const name = prompt("Enter macro name");
@@ -772,13 +778,70 @@ async function main() {
   };
   const fwColor = (n) => n <= 2 ? "#ff5a5a" : n <= 4 ? "#ff9f43" : n <= 7 ? "#ffd84a" : "#5ee07a";
   const fwNearest = () => { const f = w.wd_game_frame(); let best = 0; FW.ev.forEach((e, i) => { if (Math.abs(e.tick - f) < Math.abs(FW.ev[best].tick - f)) best = i; }); return best; };
+  // ---- Hitbox trail → real GD: a copy of the level (.gmd, for GDShare's import) with the macro's path drawn in as no-touch objects in GD
+  // units (Web Dashers' world is GD × 2). Everything sits on editor layer 9 and in group 9999; the colours are level colour channels
+  // the level doesn't use. Light: centre path + boxes on every input; Normal: + a hitbox every 6 ticks; Full: a hitbox every tick.
+  const b64u = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_"); };
+  const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+  const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+  const gdDecode = async (t) => { t = t.trim(); if (t.includes(";") && !/^H4sI|^eJ/.test(t)) return t; const raw = unb64u(t); return new TextDecoder().decode(await pipe(raw, new DecompressionStream(raw[0] === 0x1f ? "gzip" : "deflate"))); };
+  const gdEncode = async (t) => b64u(await pipe(new TextEncoder().encode(t), new CompressionStream("gzip")));
+  const xmlEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const fwTrailGmd = async (density) => {
+    if (!MB.json || !window.__levelText) throw new Error("Load a level and a macro first.");
+    const frames = (JSON.parse(MB.json).frames || []).slice().sort((a, b) => a.frame - b.frame);
+    if (frames.length < 2) throw new Error("This macro is empty. Record it first.");
+    const level = await gdDecode(window.__levelText), cut = level.indexOf(";");
+    let header = level.slice(0, cut), body = level.slice(cut + 1);
+    // free colour channels (not used by any object or colour trigger)
+    const used = new Set(); for (const m of body.matchAll(/(?:^|;)[^;]*?(?:,|^)(?:21|22|23),(\d+)/g)) used.add(+m[1]);
+    for (const m of body.matchAll(/,(?:21|22|23|50),(\d+)/g)) used.add(+m[1]);
+    const free = []; for (let c = 999; c > 0 && free.length < 6; c--) if (!used.has(c)) free.push(c);
+    const [chRed, chBlue, chPath, chPress, chRel, chDead] = free;
+    const col = (ch, r, g, b, o) => `1_${r}_2_${g}_3_${b}_11_255_12_255_13_255_4_-1_6_${ch}_7_${o}_15_1_18_0_8_1`;
+    const cols = [col(chRed, 255, 40, 40, 0.55), col(chBlue, 60, 110, 255, 0.85), col(chPath, 255, 230, 60, 1), col(chPress, 54, 226, 255, 1), col(chRel, 255, 95, 210, 1), col(chDead, 255, 255, 255, 1)].join("|");
+    header = /kS38,/.test(header) ? header.replace(/kS38,([^,]*)/, (m, v) => "kS38," + v.split("|").filter((e) => e && !free.includes(+((e.match(/(?:^|_)6_(\d+)/) || [])[1]))).concat(cols).join("|")) : header + ",kS38," + cols;
+    const f2 = (n) => +n.toFixed(2);
+    const base = `20,9,57,9999,24,9,25,100,64,1,67,1,96,1,121,1`;
+    const obj = (id, x, y, ch, sc, extra) => `1,${id},2,${f2(x)},3,${f2(y)},21,${ch},${sc !== 1 ? `32,${sc},128,${sc},129,${sc},` : ""}${base}${extra || ""}`;
+    const box = (x, y, half, ch) => obj(467, x, y, ch, f2(half / 15)); // 467 = the outline-only block, 30 units at scale 1
+    const label = (x, y, txt, ch) => `1,914,2,${f2(x)},3,${f2(y)},21,${ch},32,0.35,128,0.35,129,0.35,31,${btoa(txt).replace(/\+/g, "-").replace(/\//g, "_")},${base}`;
+    const out = [], every = density === "full" ? 1 : density === "normal" ? 6 : 0;
+    const badge = {}; for (const e of FW.ev) { const bd = FW.res[fwKey(e)] && fwBadge(e); badge[e.tick + ":" + e.kind] = bd && bd.tight ? bd.text : ""; }
+    const pl = (f, second) => { const p = second ? f.dualPlayer : f.player; if (!p || !p.state) return null; const s = p.state; return { x: f.playerWorldX / 2, y: s.y / 2, mini: !!s.isMini, wave: !!s.isWave, dead: !!s.isDead, up: !!s.upKeyDown }; };
+    for (const second of [false, true]) {
+      let prev = null, n = 0, presses = 0;
+      for (const f of frames) {
+        if (second && !f.dual) { prev = null; continue; }
+        const p = pl(f, second); if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+        const half = p.wave ? (p.mini ? 3 : 4.5) : (p.mini ? 9 : 15), inner = p.wave ? half / 3 : 4.5;
+        if (n % 2 === 0) out.push(obj(472, p.x, p.y, chPath, 0.6)); // the centre path (472 = a 2-unit dot)
+        const edge = prev && prev.up !== p.up;
+        if (edge) {
+          const press = p.up, ch = press ? chPress : chRel; if (press) presses++;
+          out.push(box(p.x, p.y, half, ch), box(p.x, p.y, inner, ch));
+          const bd = second ? "" : badge[f.frame + ":" + (press ? 0 : 1)] || "";
+          out.push(label(p.x, p.y + half + (press ? 8 : 14), `${press ? "P" : "R"}${second ? "2" : ""} ${f.frame}${bd ? "  " + bd : ""}`, ch));
+        } else if (every && n % every === 0) out.push(box(p.x, p.y, half, chRed), box(p.x, p.y, inner, chBlue));
+        if (p.dead && !(prev && prev.dead)) { out.push(box(p.x, p.y, half, chDead)); out.push(label(p.x, p.y + half + 8, "died", chDead)); }
+        prev = p; n++;
+      }
+    }
+    const lvl = header + ";" + body.replace(/;*$/, ";") + out.join(";") + ";";
+    const name = ((window.__levelName || MB.name || "Level") + " trail").slice(0, 40);
+    const song = window.__levelSongId > 0 ? `<k>k45</k><i>${window.__levelSongId}</i>` : window.__levelSongId < 0 ? `<k>k8</k><i>${-window.__levelSongId - 1}</i>` : "";
+    const gmd = `<?xml version="1.0"?><plist version="1.0" gjver="2.0"><dict><k>kCEK</k><i>4</i><k>k2</k><s>${xmlEsc(name)}</s><k>k4</k><s>${await gdEncode(lvl)}</s><k>k13</k><t />${song}<k>k21</k><i>2</i><k>k50</k><i>45</i></dict></plist>`;
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([gmd], { type: "application/xml" }));
+    a.download = name.replace(/[^\w.\-]+/g, "_") + ".gmd"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return { objects: out.length, file: a.download };
+  };
   const fwRender = (status) => {
     const el = FW.el; if (!el) return;
     const b = (a, label, style) => `<button data-a="${a}" style="cursor:pointer;padding:5px 10px;border-radius:6px;border:1px solid #b8742c;background:${style || "#3a230f"};color:#fff;font:inherit">${label}</button>`;
     let h = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><div><b style="font-size:19px">Frame Windows</b> <span style="opacity:.6">· 240 ticks per second</span></div>${b("x", "✕")}</div>`;
     if (!FW.ev.length) { el.innerHTML = h + `<div style="color:#ffd84a">${status || ""}</div>`; return; }
     const checked = FW.ev.filter((e) => FW.res[fwKey(e)]), badges = checked.map(fwBadge), tight = badges.filter((x) => x && x.tight);
-    h += `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${FW.all ? b("stop", "Stop", "#7a2a2a") : b("all", checked.length ? "Check all again" : "Check all timings", "#b8742c")} ${b("near", "Jump to where I paused")} <label style="cursor:pointer"><input type="checkbox" data-i="tight" ${FW.tightOnly ? "checked" : ""}> only tight inputs (${FW_MAX} ticks or less)</label></div>`;
+    h += `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${FW.all ? b("stop", "Stop", "#7a2a2a") : b("all", checked.length ? "Check all again" : "Check all timings", "#b8742c")} ${b("near", "Jump to where I paused")} ${b("gd", "Hitbox trail → GD", "#1f4a7a")} <select data-i="dens" title="How much of the hitbox trail to draw" style="font:inherit;background:#24150a;color:#fff;border:1px solid #b8742c;border-radius:6px;padding:4px"><option value="light"${FW.dens === "light" ? " selected" : ""}>Light (path + inputs)</option><option value="normal"${FW.dens !== "light" && FW.dens !== "full" ? " selected" : ""}>Normal (+ a hitbox every 6 ticks)</option><option value="full"${FW.dens === "full" ? " selected" : ""}>Full (a hitbox every tick)</option></select> <label style="cursor:pointer"><input type="checkbox" data-i="tight" ${FW.tightOnly ? "checked" : ""}> only tight inputs (${FW_MAX} ticks or less)</label></div>`;
     if (FW.all) h += `<div style="margin-top:8px;height:8px;background:#ffffff1a;border-radius:4px"><div style="height:8px;width:${Math.round(100 * checked.length / FW.ev.length)}%;background:#b8742c;border-radius:4px"></div></div>`;
     if (checked.length) {
       const sizes = tight.map((x) => x.size).filter((n) => n > 0);
@@ -892,6 +955,10 @@ async function main() {
       else if (act === "all") fwAll();
       else if (act === "stop") FW.all = false;
       else if (act === "one") fwOne();
+      else if (act === "gd") {
+        fwRender("Building the GD level…");
+        fwTrailGmd(FW.dens || "normal").then((r) => fwRender(`Saved <b>${r.file}</b> (${r.objects} trail objects). In Geometry Dash: My Levels → GDShare's import button → pick the file → open it in the editor. The trail is in group 9999 on editor layer 9 (switch to layer 9 to see only the trail): yellow dots = the path, cyan = presses, pink = releases, with the tick and frame window above each; red/blue boxes = the hitbox.`)).catch((err) => fwRender("Couldn't build it: " + err.message));
+      }
       else if (act === "legend") { FW.legend = !FW.legend; fwRender(); }
       else if (act === "near") { FW.sel = fwNearest(); FW.pick = -1; FW.scrollSel = true; fwRender(); }
       else if (act === "move" || act === "tap") {
@@ -907,7 +974,7 @@ async function main() {
         fwRender(act === "tap" ? `Done: press #${e.k + 1} is now a 1-tick tap on tick ${t}. Press Playback in Web Bot to watch it.` : `Done: the ${e.kind ? "release" : "press"} of #${e.k + 1} is now on tick ${t}. Press Playback in Web Bot to watch it.`);
       }
     });
-    el.addEventListener("change", (ev) => { if (ev.target.dataset && ev.target.dataset.i === "tight") { FW.tightOnly = ev.target.checked; fwRender(); } });
+    el.addEventListener("change", (ev) => { const i = ev.target.dataset && ev.target.dataset.i; if (i === "tight") { FW.tightOnly = ev.target.checked; fwRender(); } else if (i === "dens") FW.dens = ev.target.value; });
     document.body.appendChild(el);
     const err = fwLoad();
     if (!err) { FW.sel = fwNearest(); FW.scrollSel = true; }
@@ -1363,13 +1430,14 @@ async function main() {
               if (!set.includes(lid)) { set.push(lid); localStorage.setItem("gd_completedSet", JSON.stringify(set)); localStorage.setItem("gd_completedLevels", String(set.length)); }
             } catch (e) {}
           }
+          if (window.__mbWin) window.__mbWin();
           afx.playRaw("endStart_02", 0.8 * afx.userSfx());
           try { localStorage.setItem((practiceOn ? "practiceBestPercent_" : "bestPercent_") + "level_" + LEVEL_ID, "100"); } catch (e) {}
           endfx.begin({
             px: w.wd_game_scene(5) - w.wd_game_scene(0), py: 460 - w.wd_game_scene(4) + w.wd_game_scene(1),
             main: iconColor("iconMainColor", "04FF00"), second: iconColor("iconSecondaryColor", "00FBFF"), ldm: !!readSettings().enableLDM,
             onText: () => w.wd_ui_banner(practiceOn ? 1 : 0),
-            onEnd: () => { pushEndCoins(); const [p, n] = put(MESSAGES[Math.floor(Math.random() * MESSAGES.length)]); w.wd_ui_end_layer(attempts, jumps, playTime, practiceOn ? 1 : 0, p, n); },
+            onEnd: () => { pushEndCoins(); const [p, n] = put(MESSAGES[Math.floor(Math.random() * MESSAGES.length)]); w.wd_ui_end_layer(attempts, jumps, playTime, practiceOn ? 1 : 0, p, n); if (window.__mbHas && window.__mbHas()) w.wd_ui_end_macro_btn(); },
           });
         }
       }
