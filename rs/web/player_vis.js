@@ -876,6 +876,8 @@
         this.mirrorP = o.mirrorP || 0;
         loadCfg2();
         const evs = o.events || [];
+        if (this._gdvT === undefined || --this._gdvT <= 0) { this._gdvT = 30; try { this.gdVis = !!JSON.parse(localStorage.getItem("gd_settings") || "{}").gdVisuals; } catch (e) { this.gdVis = false; } }
+        if (!o.paused && !o.menu) this.gdOrbStep(dtMsOf(dt) / 1000); else if (o.menu && this.gdOrbs) this.gdOrbs.clear();
         for (const v of players) {
           const base = new Float64Array(w.memory.buffer, w.wd_pv_state(v.index), 27);
           v.prev.set(v.s); v.s.set(base);
@@ -976,7 +978,10 @@
             if (flags & 2) color = 0xd0d0d0; else if (isCoin) color = 0xffff00;
             else color = ({ 35: 0xffff00, 36: 0xffff00, 67: 0x00ffff, 84: 0x00ffff, 1022: 0x00ff00, 1330: 0x000000, 1332: 0xff0000, 1333: 0xff0000, 140: 0xff00ff, 141: 0xff00ff, 1704: 0x00ff00, 1751: 0xff00ff })[id];
             if (color === undefined) color = v.primary();
-            v.fx.push({ type: "ring", x, y: T - y, color, max: isPad ? 82 : 68, t: 0, dur: 300 });
+            if (this.gdVis && ty === 6) { // GD's orb burst: an additive disc, radius 35 -> 5 (red 42), opacity up then down over 0.35 s
+              const gc = ({ 36: 0xffc800, 141: 0xff00ff, 84: 0x00ffff, 1022: 0x00ff00, 1704: 0x00ff00, 1751: 0xff00ff, 1333: 0xff6400, 3004: 0xff32ff, 3027: 0xffc800, 1330: env.w.wd_channel_hex ? env.w.wd_channel_hex(1007) : 0 })[id];
+              v.fx.push({ type: "gdburst", x, y: T - y, color: gc === undefined ? 0xffc800 : gc, r0: id === 1333 ? 84 : 70, t: 0, dur: 350 });
+            } else v.fx.push({ type: "ring", x, y: T - y, color, max: isPad ? 82 : 68, t: 0, dur: 300 });
           } else if (kind === "tp") {
             v.streak.breakNext = true;
             if (cfg.ldm || o.menu) continue;
@@ -988,8 +993,45 @@
           }
         }
       },
+      // GD Visuals orbs: the idle swirl (ringEffect.plist: radius mode, 20 -> 0, 360 deg/s, 0.3 +- 0.1 s, size 4 +- 2 -> 0, 100/s) and
+      // the white outline when a player first touches an orb (5 -> 55 over 0.25 s), in WD px (GD units x 2)
+      gdOrbStep(dt) {
+        const { w } = env, S = this.gdOrbs || (this.gdOrbs = new Map());
+        if (!this.gdVis || !w.wd_gd_orbs || cfg.ldm) { S.clear(); return; }
+        const n = w.wd_gd_orbs(), a = n ? new Float64Array(w.memory.buffer, w.wd_gd_orbs_ptr(), n * 7) : [], seen = new Set();
+        const COL = { 36: [0xffc832, 0xff6419], 84: [0x00ffff, 0x007dff], 141: [0xff64ff, 0xff00af], 1022: [0x4bff4b, 0x00ff00], 1333: [0xff6419, 0xff0000], 1330: [0xffffff, 0x000000], 1594: [0xffc832, 0xff6419], 1704: [0x00ff00, 0x000000], 3004: [0xff00ff, 0x6419ff], 3027: [0xff9600, 0xff0000], 1751: [0xff00ff, 0x6419ff] };
+        for (let i = 0; i < n; i++) {
+          const k = a[i * 7], id = a[i * 7 + 3]; seen.add(k);
+          let st = S.get(k); if (!st) S.set(k, st = { parts: [], acc: 0, touched: false, rings: [] });
+          st.x = a[i * 7 + 1]; st.y = a[i * 7 + 2]; st.sc = a[i * 7 + 4]; st.al = a[i * 7 + 5]; st.col = COL[id] || COL[36];
+          const tch = a[i * 7 + 6] === 1; if (tch && !st.touched) st.rings.push(0); st.touched = tch;
+          st.acc += dt; const em = window.enableParticles === false ? 0 : 100;
+          while (em && st.acc >= 1 / em) { st.acc -= 1 / em; if (st.parts.length < 30) { const life = 0.3 + 0.1 * (Math.random() * 2 - 1); st.parts.push({ a: Math.random() * TAU, r: 40, life, age: 0, s0: 8 + 4 * (Math.random() * 2 - 1), al: Math.min(1, 1 + 0.698 * (Math.random() * 2 - 1)) }); } }
+          if (!em) st.acc = 0;
+          for (let j = st.parts.length - 1; j >= 0; j--) { const p = st.parts[j]; p.age += dt; if (p.age >= p.life) { st.parts.splice(j, 1); continue; } p.a += TAU * dt; p.r -= 40 / p.life * dt; }
+          for (let j = st.rings.length - 1; j >= 0; j--) { st.rings[j] += dt; if (st.rings[j] >= 0.25) st.rings.splice(j, 1); }
+        }
+        for (const k of S.keys()) if (!seen.has(k)) S.delete(k);
+      },
+      gdOrbDraw(ox, oy) {
+        if (!this.gdOrbs || !this.gdOrbs.size) return;
+        ctx.save(); ctx.globalCompositeOperation = "lighter";
+        for (const st of this.gdOrbs.values()) {
+          for (const p of st.parts) {
+            const t = p.age / p.life, sz = p.s0 * (1 - t) * st.sc; if (sz <= 0) continue;
+            ctx.globalAlpha = Math.max(0, lerp(p.al, 1, t)) * st.al; ctx.fillStyle = "#" + (mixColors(st.col[0], st.col[1], Math.round(t * 12) / 12) & 0xffffff).toString(16).padStart(6, "0");
+            ctx.fillRect(st.x + ox - Math.cos(p.a) * p.r * st.sc - sz / 2, st.y + oy + Math.sin(p.a) * p.r * st.sc - sz / 2, sz, sz);
+          }
+          for (const rt of st.rings) {
+            const e = Math.sqrt(rt / 0.25); ctx.globalAlpha = (1 - e) * st.al; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2 / (this.pxScale || 1);
+            ctx.beginPath(); ctx.arc(st.x + ox, st.y + oy, lerp(10, 110, e), 0, TAU); ctx.stroke();
+          }
+        }
+        ctx.restore();
+      },
       // world-space layer: trails, particles and the player icons
       drawWorld(ox, oy, o) {
+        this.gdOrbDraw(ox, oy);
         for (const v of players) {
           if (v.index === 1 && players[0].s[25] === 0) continue;
           const E = v.em, dsq = (n, x, y, s, a, t, add) => drawSquare(n, x, y, s, a, t, add);
@@ -1020,7 +1062,10 @@
       drawFx(v, ox, oy, top, o) {
         for (const f of v.fx) {
           const t = clamp(f.t / f.dur, 0, 1);
-          if (f.type === "ring" && top) {
+          if (f.type === "gdburst" && !top) {
+            ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = t < 0.5 ? t * 2 : (1 - t) * 2; ctx.fillStyle = "#" + (f.color & 0xffffff).toString(16).padStart(6, "0");
+            ctx.beginPath(); ctx.arc(f.x + ox, f.y + oy, lerp(f.r0, 10, t), 0, TAU); ctx.fill(); ctx.restore();
+          } else if (f.type === "ring" && top) {
             const radius = 10 + (1 - (1 - t) * (1 - t)) * (f.max - 10), alpha = Math.max(0, 1 - (1 - (1 - t) * (1 - t)));
             ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = alpha; ctx.fillStyle = "#" + (f.color & 0xffffff).toString(16).padStart(6, "0");
             ctx.beginPath(); ctx.arc(f.x + ox, f.y + oy, radius, 0, TAU); ctx.fill(); ctx.restore();
