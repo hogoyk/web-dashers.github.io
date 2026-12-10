@@ -741,7 +741,7 @@
       })();
       return rec;
     };
-    const killEffects = (v, p, ox, oy, camY) => {
+    const killEffects = (v, p, ox, oy, camY, gdVis) => {
       // killPlayer(): burst of 100 squares, a flash circle and the player split into flying pieces
       const cxw = p.x, cyw = T - p.y;
       const sx = cxw + ox, sy = cyw + oy;
@@ -750,6 +750,8 @@
       if (atlas && atlas.ready) v.deathFx = { atlas, x: sx, y: sy, size: p.mini ? 0.6 : 1, t: 0 };
       const burst = []; for (let i = 0; i < 100; i++) { const a = rnd(0, 360) * Math.PI / 180, sp = rnd(200, 800); burst.push({ x: sx + rnd(-20, 20), y: sy + rnd(-20, 20), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, age: 0, life: rnd(50, 800) }); }
       if (!v.deathFx) { v.burst = { parts: burst, tint: col, paused: false }; v.flash = { t: 0, x: sx, y: sy }; }
+      // GD playDefaultDeathEffect: CircleWave(0.5 s, fireColor1, 10s -> 90s, filled), s = 0.9 (normal) / 0.6 (mini), GD units x 2 = px
+      if (!v.deathFx && gdVis) { const s = p.mini ? 0.6 : 0.9; v.flash.gd = { r0: 20 * s, r1: 180 * s, dur: 500 }; }
       if (!cfg.explode) return;
       // pieces from the last drawn layers
       const size = Math.round(0.9 * 40 * 2);
@@ -788,7 +790,7 @@
         for (let i = v.burst.parts.length - 1; i >= 0; i--) { const q = v.burst.parts[i]; q.age += dtMs; if (q.age >= q.life) { v.burst.parts.splice(i, 1); continue; } q.x += q.vx * s; q.y += q.vy * s; }
         if (!v.burst.parts.length) v.burst = null;
       }
-      if (v.flash) { v.flash.t += dtMs / 300; if (v.flash.t >= 1) v.flash = null; }
+      if (v.flash) { v.flash.t += dtMs / (v.flash.gd ? v.flash.gd.dur : 300); if (v.flash.t >= 1) v.flash = null; }
       if (v.deathFx) { v.deathFx.t += dtMs; if (v.deathFx.t >= v.deathFx.atlas.names.length * 50) v.deathFx = null; }
       const P = v.pieces; if (!P) return;
       const sec = dtMs / 1000, k = Math.min(sec * 60 * 0.9, 2), grav = k * 0.5 * 2;
@@ -817,7 +819,7 @@
       }
       if (v.burst) for (const q of v.burst.parts) { const t = q.age / q.life; drawSquare("square.png", q.x, q.y, lerp(18 / 32, 0, t), 1 - t, v.burst.tint, true); }
       if (v.flash) {
-        const t = v.flash.t, radius = 14 + t * 76, alpha = Math.max(0, 1 - t * t);
+        const t = v.flash.t, G = v.flash.gd, radius = G ? G.r0 + (G.r1 - G.r0) * t : 14 + t * 76, alpha = Math.max(0, G ? 1 - t : 1 - t * t);
         ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = alpha; ctx.fillStyle = "#" + (v.primary() & 0xffffff).toString(16).padStart(6, "0");
         ctx.beginPath(); ctx.arc(v.flash.x, v.flash.y, radius, 0, TAU); ctx.fill(); ctx.restore();
       }
@@ -898,7 +900,7 @@
           // events (shared log, applied to the primary player except the explicit second-player tags)
           // death / respawn edges
           if (!active) { v.wasActive = false; v.em.ground.stop(); v.em.fly.stop(); v.em.fly2.stop(); v.em.drag.stop(); streakStop(v.streak); streakReset(v.streak); v.wave.active = false; v.wave.pts.length = 0; v.pieces = v.burst = v.flash = v.deathFx = null; v.prevItems = []; continue; }
-          if (p.dead && !was && !o.menu && !v.ended) { killEffects(v, p, ox, oy, camY); streakStop(v.streak); streakReset(v.streak); v.wave.active = false; v.wave.pts.length = 0; for (const e of Object.values(v.em)) { if (e !== v.em.land1 && e !== v.em.land2) { e.stop(); e.clear(); } } }
+          if (p.dead && !was && !o.menu && !v.ended) { killEffects(v, p, ox, oy, camY, this.gdVis); streakStop(v.streak); streakReset(v.streak); v.wave.active = false; v.wave.pts.length = 0; for (const e of Object.values(v.em)) { if (e !== v.em.land1 && e !== v.em.land2) { e.stop(); e.clear(); } } }
           if (!p.dead && was) { v.pieces = v.burst = v.flash = v.deathFx = null; v.ended = null; v.circles.length = 0; v.dashFx = null; }
           if (o.restart) { v.pieces = v.burst = v.flash = v.deathFx = null; v.ended = null; streakReset(v.streak); v.boost = false; v.wave.pts.length = 0; v.circles.length = 0; v.dashFx = null; v.fx.length = 0; }
           // level end fly-out
@@ -985,6 +987,9 @@
             if (this.gdVis && ty === 6) { // GD's orb burst: an additive disc, radius 35 -> 5 (red 42), opacity up then down over 0.35 s
               const gc = ({ 36: 0xffc800, 141: 0xff00ff, 84: 0x00ffff, 1022: 0x00ff00, 1704: 0x00ff00, 1751: 0xff00ff, 1333: 0xff6400, 3004: 0xff32ff, 3027: 0xffc800, 1330: env.w.wd_channel_hex ? env.w.wd_channel_hex(1007) : 0 })[id];
               v.fx.push({ type: "gdburst", x, y: T - y, color: gc === undefined ? 0xffc800 : gc, r0: id === 1333 ? 84 : 70, t: 0, dur: 350 });
+            } else if (this.gdVis && isPad && (id === 35 || id === 67 || id === 140 || id === 1332 || id === 3005)) { // GD playBumpEffect: filled wave 10 (red pad 12) -> 40, 0.25 s
+              const gc = ({ 67: 0x00ffff, 140: 0xff00ff, 3005: 0xff32ff })[id] ?? 0xffc800, r0 = id === 1332 && !p.mini ? 24 : 20;
+              v.fx.push({ type: "cwave", x, y: T - y, color: gc, r0, r1: 80, fill: true, t: 0, dur: 250 });
             } else if (this.gdVis && isCoin) { // GD playCoinDestroyAnim: a filled wave 25 -> 5 and an outline 5 -> 60 (width 4), 0.3 s; grey/white for user coins
               const user = !!(flags & 2);
               v.fx.push({ type: "cwave", x, y: T - y, color: user ? 0xc8c8c8 : 0xffc800, r0: 25, r1: 5, fill: true, t: 0, dur: 300 });
@@ -994,6 +999,10 @@
             const [x, y, rot, k, flip] = a;
             const frames = k >= 11 ? [[`boost_0${k - 10}_shine_001.png`, true]] : [[`portalshine_0${k}_front_001.png`, true], [`portalshine_0${k}_back_001.png`, false]];
             for (const [name, top] of frames) v.fx.push({ type: "shine", name, top, x, y: T - y, rot: (rot || 0) * Math.PI / 180, flip: !!flip, t: 0, dur: 450 });
+            if (k >= 11 && this.gdVis && !cfg.ldm && !o.menu) { // GD playShineEffect boost: CircleWave(0.3 s, colour, 5 -> R, outline 6, EaseOut 2)
+              const [r1, c] = ({ 11: [60, 0xffff00], 12: [65, 0x0096ff], 13: [70, 0x00ff96], 14: [80, 0xff00ff], 15: [90, 0xff3232] })[k] || [70, 0x0096ff];
+              v.fx.push({ type: "cwave", x, y: T - y, color: c, r0: 10, r1: r1 * 2, lw: 6, ease: true, t: 0, dur: 300 });
+            }
           } else if (kind === "pcirc" && !cfg.ldm && !o.menu) { // `spawnPortalCircle` (mirror portals): radius 100 -> 10, alpha up then down, 300 ms
             v.fx.push({ type: "pcirc", x: a[0], y: T - a[1], color: a[2], t: 0, dur: 300 });
           } else if (kind === "gpc" && this.gdVis && !cfg.ldm && !o.menu) { // GD `spawnPortalCircle(colour, 50)` on a mode change / solo / teleport (same drawing as the mirror circle)
@@ -1159,7 +1168,7 @@
             }
           } else if (f.type === "cwave" && !top) { // CCCircleWave without fadeIn: radius r0 -> r1 and opacity 1 -> 0 together, additive, filled or a lw-wide outline
             const sxp = f.x + ox, mxp = this.mirrorP ? sxp + (W - 2 * sxp) * this.mirrorP : sxp, hex = "#" + (f.color & 0xffffff).toString(16).padStart(6, "0");
-            ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = Math.max(0, 1 - t); ctx.beginPath(); ctx.arc(mxp, f.y + oy, Math.max(0, f.r0 + (f.r1 - f.r0) * t), 0, TAU);
+            ctx.save(); ctx.globalCompositeOperation = "lighter"; const e = f.ease ? Math.sqrt(t) : t; ctx.globalAlpha = Math.max(0, 1 - e); ctx.beginPath(); ctx.arc(mxp, f.y + oy, Math.max(0, f.r0 + (f.r1 - f.r0) * e), 0, TAU);
             if (f.fill) { ctx.fillStyle = hex; ctx.fill(); } else { ctx.strokeStyle = hex; ctx.lineWidth = f.lw; ctx.stroke(); } ctx.restore();
           } else if (f.type === "pcirc" && top) {
             const sxp = f.x + ox, mxp = this.mirrorP ? sxp + (W - 2 * sxp) * this.mirrorP : sxp;
