@@ -1,14 +1,16 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=bed727d";
-import { createEndFx } from "./endfx.js?v=bed727d";
-import { createGL } from "./glr.js?v=bed727d";
-import { createGLCtx } from "./glctx.js?v=bed727d";
-import { showLoading } from "./loading.js?v=bed727d";
+import { AudioFx } from "./audio_fx.js?v=17ac14e";
+import { createEndFx } from "./endfx.js?v=17ac14e";
+import { createGL } from "./glr.js?v=17ac14e";
+import { createGLCtx } from "./glctx.js?v=17ac14e";
+import { showLoading } from "./loading.js?v=17ac14e";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
 const JUMP = Number(params.get("jump") || 0);
-const WASM = params.get("wasm") || "wd_core.wasm";
+// the build-numbered address of index.html (its preload already asked for it); a local server always revalidates the plain file
+const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const WASM = params.get("wasm") || (LOCAL ? "wd_core.wasm" : window.WD_WASM || "wd_core.wasm");
 const SHEETS = "../ref/assets/sheets/";
 const canvas = document.getElementById("c");
 const ctx2d = canvas.getContext("2d"); // the loading screen (and everything, without WebGL)
@@ -47,12 +49,34 @@ const loadImage = (url) => new Promise((res, rej) => { const i = new Image(); i.
 const loadJson = async (url) => { const j = await (await fetch(url)).json(); loaded++; onLoaded(); return j; };
 const loadText = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url + " " + r.status); const t = await r.text(); loaded++; onLoaded(); return t; };
 
+// the sheets the game loads at the start; the editor's own two (its background / ground icons and the colour picker art) come when it opens
+const SHEET_NAMES = ["GJ_GameSheet", "GJ_GameSheet02", "GJ_GameSheet03", "GJ_GameSheet04", "GJ_GameSheetGlow", "GJ_GameSheetIcons", "GJ_WebSheet", "GJ_EditorSheet01", "PixelSheet_01", "GJ_ParticleSheet", "GJ_LaunchSheet", "FireSheet_01-hd"];
+const EDITOR_SHEETS = ["GJ_GameSheetEditor", "CCControlColourPickerSpriteSheet-uhd"];
+// lossless WebP copies of the big sheets (same pixels, about half the bytes); the rest stay PNG
+const WEBP_SHEETS = new Set(window.WD_WEBP_SHEETS || []);
+const sheetImage = (name) => SHEETS + name + (WEBP_SHEETS.has(name) ? ".webp" : ".png");
+const loadSheetFiles = (name) => Promise.all([loadText(SHEETS + name + ".json"), loadImage(sheetImage(name))]);
+// the plain images of the menus, by name (`standalone`), with their files
+const MENU_IMAGES = () => [["GJ_MenuBeta", "GJ_MenuBeta"], ["square04_001", "square04_001"], ["GJ_button01", "GJ_button_01"], ["sliderBar", "sliderBar"], ["sliderBar2", "sliderBar2"], ["slidergroove2", "slidergroove2"], ["GJ_square67", "GJ_square67"], ["GJ_button05", "GJ_button_05"], ["GJ_button02", "GJ_button_02"], ["square01_001", "square01_001"], ["GJ_square01", "GJ_square01"], ...["macroBot", "importMacro", "playbackMacro", "stopPlayback", "recordMacro", "stopRecord"].map((n) => [n, n])].map(([n, f]) => [n, `../ref/assets/sprites/${f}.png`]).concat(window.WD_ASSETS || []);
+
 async function main() {
+  // Every file the start needs is asked for here, all at once: each step below then waits only for its own files. (They used to come one
+  // after another: the menu images alone, one round trip each, took seconds.)
+  const wasmP = WebAssembly.instantiateStreaming(fetch(WASM, WASM.includes("?v=") ? {} : { cache: "no-cache" }), { env: { js_sin: Math.sin, js_cos: Math.cos, js_tan: Math.tan, js_acos: Math.acos, js_atan: Math.atan, js_atan2: Math.atan2, js_pow: Math.pow, js_random: Math.random } });
+  const sheetsP = SHEET_NAMES.map((name) => loadSheetFiles(name).then((files) => [name, files]));
+  const beastP = [1, 2, 3, 4, 5].map((k) => loadText(SHEETS + `GJBeast0${k}_AnimDesc.json`).catch(() => null));
+  const levelsSrcP = loadText("../ref/assets/scripts/game/allLevels.js").catch(() => null);
+  const firstLevelP = loadText(`../ref/assets/levels/${LEVEL}.txt`).catch((e) => e);
+  const menuImagesP = MENU_IMAGES().map(([name, file]) => loadImage(file).then((img) => [name, img], () => [name, null]));
+  const fontsP = ["bigFont", "goldFont"].map((name) => Promise.all([loadText(`../ref/assets/fonts/${name}.fnt`), loadImage(`../ref/assets/fonts/${name}.png`)]));
+  const refGroundP = loadImage("../ref/assets/game-ground/groundSquare_01_001.png").catch(() => null);
+  const iconSheetsP = ["player_ball_00", "player_dart_00"].map((name) => loadSheetFiles(name).catch(() => null));
+  for (const p of [...sheetsP, ...fontsP]) p.catch(() => {}); // (awaited below; this only keeps an early failure from being reported twice)
   let loading = null;
   if (!params.get("noload")) { try { loading = await showLoading(ctx, SHEETS); const LOAD_ESTIMATE = 96; onLoaded = () => loading.progress(loaded / LOAD_ESTIMATE); } catch (e) { console.warn("loading screen", e); } }
   if (params.get("noclip")) { try { const c = JSON.parse(localStorage.getItem("gd_settings") || "{}"); c.noclip = true; if (params.get("noclip") === "all") Object.assign(c, { noclipAccuracy: true, showFPS: true, showCPS: true }); localStorage.setItem("gd_settings", JSON.stringify(c)); } catch (e) {} } // test hook for benchmarks
   // ---- wasm ----
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(WASM, { cache: "no-cache" }), { env: { js_sin: Math.sin, js_cos: Math.cos, js_tan: Math.tan, js_acos: Math.acos, js_atan: Math.atan, js_atan2: Math.atan2, js_pow: Math.pow, js_random: Math.random } });
+  const { instance } = await wasmP;
   const w = instance.exports;
   const enc = new TextEncoder(), dec = new TextDecoder();
   const put = (s) => { const b = enc.encode(s); const p = w.wd_alloc(Math.max(1, b.length)); new Uint8Array(w.memory.buffer, p, b.length).set(b); return [p, b.length]; };
@@ -62,10 +86,8 @@ async function main() {
   window.__WD = { w, put, text };
 
   // ---- atlases ----
-  const sheets = ["GJ_GameSheet", "GJ_GameSheet02", "GJ_GameSheet03", "GJ_GameSheet04", "GJ_GameSheetGlow", "GJ_GameSheetIcons", "GJ_WebSheet", "GJ_EditorSheet01", "GJ_GameSheetEditor", "PixelSheet_01", "GJ_ParticleSheet", "GJ_LaunchSheet", "FireSheet_01-hd", "CCControlColourPickerSpriteSheet-uhd"];
   const atlas = {};
-  await Promise.all(sheets.map(async (name) => {
-    const [json, img] = await Promise.all([loadText(SHEETS + name + ".json"), loadImage(SHEETS + name + ".png")]);
+  const addSheet = (name, [json, img]) => {
     const [np, nl] = put(name), [jp, jl] = put(json);
     w.wd_atlas_add(np, nl, jp, jl);
     const j = JSON.parse(json);
@@ -73,12 +95,25 @@ async function main() {
     if (!frames && j.textures) frames = j.textures.flatMap((t) => t.frames);
     if (Array.isArray(frames)) frames = Object.fromEntries(frames.map((f) => [f.filename, f]));
     atlas[name] = { frames, img };
-  }));
+  };
+  await Promise.all(sheetsP.map((p) => p.then(([name, files]) => addSheet(name, files))));
+  // the editor's sheets, fetched the first time it opens (the colour picker finds colours in the pixels of its artwork, as
+  // `_openEditorColorPickerPopup` does with a canvas)
+  let editorSheetsP = null;
+  const loadEditorSheets = () => editorSheetsP || (editorSheetsP = Promise.all(EDITOR_SHEETS.map(async (name) => addSheet(name, await loadSheetFiles(name)))).then(() => {
+    if (w.wd_ui_sync_sizes) w.wd_ui_sync_sizes(); // the menus know a frame's size only once it is copied into them (wd_ui_new did that for the others)
+    const sheet = atlas["CCControlColourPickerSpriteSheet-uhd"];
+    const grab = (frame, size) => { const f = sheet.frames[frame].frame, c = document.createElement("canvas"); c.width = c.height = size; const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(sheet.img, f.x, f.y, f.w, f.h, 0, 0, size, size); return g.getImageData(0, 0, size, size).data; };
+    [["huePickerBackground.png", 252], ["colourPickerBackground.png", 185], ["colourPickerShadow.png", 185], ["colourPickerOverlay.png", 185]].forEach(([fr, sz], k) => {
+      const px = grab(fr, sz), p = w.wd_alloc(px.length); new Uint8Array(w.memory.buffer, p, px.length).set(px); w.wd_ed_cp_tex(k, p, px.length);
+    });
+  }).catch((e) => { editorSheetsP = null; throw e; }));
+  window.__loadEditorSheets = loadEditorSheets;
 
   // ---- BeastAnim descriptions, mirror portals ----
-  await Promise.all([1, 2, 3, 4, 5].map(async (k) => {
-    const name = `GJBeast0${k}`;
-    try { const [np, nl] = put(name), [jp, jl] = put(await loadText(SHEETS + name + "_AnimDesc.json")); w.wd_beast_desc_add(np, nl, jp, jl); } catch (e) {}
+  await Promise.all(beastP.map(async (p, i) => {
+    const desc = await p; if (desc == null) return;
+    const [np, nl] = put(`GJBeast0${i + 1}`), [jp, jl] = put(desc); w.wd_beast_desc_add(np, nl, jp, jl);
   }));
   // `localStorage` writes the game logic asked for (saved coins), as `[[key, value], ...]`
   const flushStorage = () => { try { for (const [k, v] of JSON.parse(text(w.wd_coins_outbox()))) localStorage.setItem(k, v); } catch (e) {} };
@@ -133,17 +168,15 @@ async function main() {
     w.wd_game_after_load(); T.push(performance.now());
     w.wd_game_restart_level(-1); T.push(performance.now()); window.__loadT = T.slice(1).map((v, i) => +(v - T[i]).toFixed(1)); // test hook: ms of load / after_load / restart
     info = JSON.parse(text(w.wd_render_info()));
-    bgImg = await loadImage(`../ref/assets/game-bg/game_bg_${info.background || "01"}_001-hd.png`).catch(() => null);
     const groundIdx = String((parseInt(info.ground || "00", 10) || 0) + 1).padStart(2, "0");
-    groundImg = await loadImage(`../ref/assets/game-ground/groundSquare_${groundIdx}_001.png`).catch(() => null);
-    ground2Img = await loadImage(`../ref/assets/game-ground/groundSquare_${groundIdx}_2_001.png`).catch(() => null);
+    [bgImg, groundImg, ground2Img] = await Promise.all([`../ref/assets/game-bg/game_bg_${info.background || "01"}_001-hd.png`, `../ref/assets/game-ground/groundSquare_${groundIdx}_001.png`, `../ref/assets/game-ground/groundSquare_${groundIdx}_2_001.png`].map((u) => loadImage(u).catch(() => null)));
     standalone["groundSquare_main"] = groundImg; standalone["groundSquare_second"] = ground2Img;
     w.wd_render_setup(groundImg ? groundImg.width : 1012, ground2Img ? 1 : 0, bgImg ? bgImg.height : 0);
     if (params.get("mode")) w.wd_game_set_start(Number(params.get("mode")), Number(params.get("speed") || 0), params.get("mini") ? 1 : 0, params.get("flip") ? 1 : 0, params.get("mirror") ? 1 : 0, params.get("dual") ? 1 : 0); // test hook
     w.wd_game_restart_level(-1);
     loadFrameTable();
   };
-  const levels = await (async () => { try { const src = await loadText("../ref/assets/scripts/game/allLevels.js"); const win = {}; new Function("window", src)(win); return win.allLevels || []; } catch (e) { return []; } })();
+  const levels = await (async () => { try { const src = await levelsSrcP; const win = {}; new Function("window", src)(win); return win.allLevels || []; } catch (e) { return []; } })();
   let loadingLevel = false;
   // an online level (web/online.js): the level text was downloaded, start it like a level picked in the level select
   // a black cover over everything (the scene's `fadeOut` rectangle / camera fade); `fadeTo` resolves when it got there
@@ -169,21 +202,15 @@ async function main() {
     return fetch(`../ref/assets/music/${file}.mp3`).then((r) => r.arrayBuffer()).then(async (ab) => { window.__songData = ab; if (ac) songBuf = await ac.decodeAudioData(ab.slice(0)); }).catch(() => {});
   };
   let ac = null, analyser = null, gain = null, source = null, songBuf = null;
-  await loadLevel(LEVEL);
+  { const t = await firstLevelP; if (t instanceof Error) throw t; await loadLevelText(LEVEL, t); }
   loadSong(LEVEL);
 
   // ---- UI (menus) ----
   w.wd_ui_new(W);
-  // the pixels of the colour picker artwork (the editor's colour picker finds colours in them, as `_openEditorColorPickerPopup` does with a canvas)
-  { const sheet = atlas["CCControlColourPickerSpriteSheet-uhd"];
-    const grab = (frame, size) => { const f = sheet.frames[frame].frame, c = document.createElement("canvas"); c.width = c.height = size; const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(sheet.img, f.x, f.y, f.w, f.h, 0, 0, size, size); return g.getImageData(0, 0, size, size).data; };
-    [["huePickerBackground.png", 252], ["colourPickerBackground.png", 185], ["colourPickerShadow.png", 185], ["colourPickerOverlay.png", 185]].forEach(([fr, sz], k) => {
-      const px = grab(fr, sz), p = w.wd_alloc(px.length); new Uint8Array(w.memory.buffer, p, px.length).set(px); w.wd_ed_cp_tex(k, p, px.length);
-    }); }
-  for (const [name, file] of [["GJ_MenuBeta", "GJ_MenuBeta"], ["square04_001", "square04_001"], ["GJ_button01", "GJ_button_01"], ["sliderBar", "sliderBar"], ["sliderBar2", "sliderBar2"], ["slidergroove2", "slidergroove2"], ["GJ_square67", "GJ_square67"], ["GJ_button05", "GJ_button_05"], ["GJ_button02", "GJ_button_02"], ["square01_001", "square01_001"], ["GJ_square01", "GJ_square01"], ...["macroBot", "importMacro", "playbackMacro", "stopPlayback", "recordMacro", "stopRecord"].map((n) => [n, n])].map(([n, f]) => [n, `../ref/assets/sprites/${f}.png`]).concat(window.WD_ASSETS || [])) { const img = await loadImage(file).catch(() => null); if (img) { standalone[name] = img; const [p, l] = put("/" + name); w.wd_ui_size(p, l, img.width, img.height); } }
+  for (const [name, img] of await Promise.all(menuImagesP)) { if (img) { standalone[name] = img; const [p, l] = put("/" + name); w.wd_ui_size(p, l, img.width, img.height); } }
   const fonts = {};
-  for (const name of ["bigFont", "goldFont"]) {
-    const [fnt, img] = await Promise.all([loadText(`../ref/assets/fonts/${name}.fnt`), loadImage(`../ref/assets/fonts/${name}.png`)]);
+  for (const [k, name] of ["bigFont", "goldFont"].entries()) {
+    const [fnt, img] = await fontsP[k];
     const chars = {}, kern = {};
     let size = 0;
     for (const line of fnt.split("\n")) {
@@ -200,7 +227,7 @@ async function main() {
   const visibleLevels = levels.filter((l) => !hidden.includes(l[2]));
   const pushLevels = (page) => { const [p, l] = put(JSON.stringify(visibleLevels.map((l) => [l[0], l[1], l[2], l[4] || null]))); w.wd_ui_levels(p, l, Math.max(0, page)); };
   pushLevels(visibleLevels.findIndex((l) => l[2] === "level_" + LEVEL));
-  const refGround = await loadImage("../ref/assets/game-ground/groundSquare_01_001.png").catch(() => null);
+  const refGround = await refGroundP;
   const pushProgress = () => {
     let total = 0;
     for (const l of visibleLevels) {
@@ -336,7 +363,7 @@ async function main() {
   const pv = PlayerVis.create({ ctx: GX || ctx2d, atlas, drawFrame, tinted, loadImage, loadText, loadJson, W, H, w, onIconAtlas: (base, frames) => { for (const [n, d] of Object.entries(frames)) { const [p, l] = put("icon_" + base + "/" + n); w.wd_ui_size(p, l, d.sourceSize.w, d.sourceSize.h); } } });
   window.__pv = pv;
   // the two extra icon sheets come with the garage and the mini-icon option
-  for (const name of ["player_ball_00", "player_dart_00"]) { try { const [json, img] = await Promise.all([loadText(SHEETS + name + ".json"), loadImage(SHEETS + name + ".png")]); const [np, nl] = put(name), [jp, jl] = put(json); w.wd_atlas_add(np, nl, jp, jl); const j = JSON.parse(json); let fr = j.frames || (j.textures && j.textures.flatMap((t) => t.frames)); if (Array.isArray(fr)) fr = Object.fromEntries(fr.map((f) => [f.filename, f])); atlas[name] = { frames: fr, img }; } catch (e) {} }
+  for (const [k, name] of ["player_ball_00", "player_dart_00"].entries()) { try { const files = await iconSheetsP[k]; if (!files) throw new Error(name); const [json, img] = files; const [np, nl] = put(name), [jp, jl] = put(json); w.wd_atlas_add(np, nl, jp, jl); const j = JSON.parse(json); let fr = j.frames || (j.textures && j.textures.flatMap((t) => t.frames)); if (Array.isArray(fr)) fr = Object.fromEntries(fr.map((f) => [f.filename, f])); atlas[name] = { frames: fr, img }; } catch (e) {} }
   await pv.init();
   if (window.__garageInit) await window.__garageInit({ w, put });
   const endfx = createEndFx({ ctx: GX || ctx2d, atlas, drawFrame, W });
@@ -606,6 +633,7 @@ async function main() {
     ctx.restore();
   };
   window.__startEditor = async (levelString, createdId) => {
+    await loadEditorSheets();
     await loadLevelText("editor", levelString);
     w.wd_ui_start_game(); w.wd_menu_mode(0); menuMode = false; won = false;
     const [p, n] = put(levelString), [ip, il] = put(createdId || "");
@@ -740,7 +768,7 @@ async function main() {
   };
   // ---- Frame Windows + Hitbox trail -> GD (web/bottools.js): loaded only when the Frame Windows button is first pressed ----
   let BT = null, btLoading = null;
-  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=bed727d").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=17ac14e").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
   E['Pop("Macro", 7)'] = () => {
     if (!MB.json) { alert("Load, create or record a macro first."); return; }
     if (mbState() === 1) { alert("Stop recording first."); return; }

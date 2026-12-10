@@ -5,6 +5,8 @@ const W = 1138, H = 640, CX = W / 2, CY = H / 2;
 const loadImage = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("image " + url)); i.src = url; });
 const loadText = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url + " " + r.status); return r.text(); };
 
+// sheets with a lossless WebP copy (index.html lists them) load that
+const sheetExt = (name) => ((window.WD_WEBP_SHEETS || []).includes(name) ? ".webp" : ".png");
 const parseSheet = (j) => {
   let frames = j.frames;
   if (!frames && j.textures) frames = j.textures.flatMap((t) => t.frames);
@@ -27,7 +29,7 @@ export async function showLoading(ctx, SHEETS) {
   const [bg, bar, rust, goldImg, goldFnt, webImg, webJson, launchImg, launchJson, src] = await Promise.all([
     loadImage("../ref/assets/game-bg/game_bg_01_001-hd.png"), loadImage("../ref/assets/sprites/sliderBar.png"), loadImage("rust_logo.svg"),
     loadImage("../ref/assets/fonts/goldFont.png"), loadText("../ref/assets/fonts/goldFont.fnt"),
-    loadImage(SHEETS + "GJ_WebSheet.png"), loadText(SHEETS + "GJ_WebSheet.json"), loadImage(SHEETS + "GJ_LaunchSheet.png"), loadText(SHEETS + "GJ_LaunchSheet.json"),
+    loadImage(SHEETS + "GJ_WebSheet" + sheetExt("GJ_WebSheet")), loadText(SHEETS + "GJ_WebSheet.json"), loadImage(SHEETS + "GJ_LaunchSheet" + sheetExt("GJ_LaunchSheet")), loadText(SHEETS + "GJ_LaunchSheet.json"),
     loadText("../ref/assets/scripts/core/loading-screen.js").catch(() => ""),
   ]);
   const web = parseSheet(JSON.parse(webJson)), launch = parseSheet(JSON.parse(launchJson)), font = parseFont(goldFnt);

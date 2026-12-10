@@ -126,7 +126,7 @@
     const loadSheet = async (name) => {
       if (atlas[name] || extraSheets[name]) return;
       try {
-        const [j, img] = await Promise.all([loadJson(`../ref/assets/sheets/${name}.json`), loadImage(`../ref/assets/sheets/${name}.png`)]);
+        const [j, img] = await Promise.all([loadJson(`../ref/assets/sheets/${name}.json`), loadImage(`../ref/assets/sheets/${name}${(window.WD_WEBP_SHEETS || []).includes(name) ? ".webp" : ".png"}`)]);
         let frames = j.frames; if (!frames && j.textures) frames = j.textures.flatMap((t) => t.frames);
         if (Array.isArray(frames)) frames = Object.fromEntries(frames.map((f) => [f.filename, f]));
         extraSheets[name] = { img, frames };
@@ -860,8 +860,9 @@
       },
       hasCustomCube() { return !!customCube; },
       async init() {
-        await Promise.all(["player_ball_00", "player_dart_00", "Wavesheet"].map(loadSheet));
-        const [rd, sd] = await Promise.all([loadJson("../ref/assets/sheets/Robot_AnimDesc.json").catch(() => null), loadJson("../ref/assets/sheets/Spider_AnimDesc.json").catch(() => null)]);
+        // the sheets, the robot / spider descriptions and the equipped icons are fetched together
+        const iconsP = ensureIcons(equippedBases());
+        const [, rd, sd] = await Promise.all([Promise.all(["player_ball_00", "player_dart_00", "Wavesheet"].map(loadSheet)), loadJson("../ref/assets/sheets/Robot_AnimDesc.json").catch(() => null), loadJson("../ref/assets/sheets/Spider_AnimDesc.json").catch(() => null)]);
         const mk = (desc, kind, prefix, names, fallback) => {
           if (!desc || !desc.animationContainer) return null;
           const entries = entriesOf(desc, fallback), tags = new Set(), textures = {};
@@ -872,7 +873,7 @@
           [0, 1, 2, 3, 4, 5, 6].map((t) => ({ tag: String(t), texture: ["robot_01_03_001.png", "robot_01_02_001.png", "robot_01_04_001.png", "robot_01_01_001.png", "robot_01_03_001.png", "robot_01_02_001.png", "robot_01_04_001.png"][t] })));
         anim.spider = mk(sd, "spider", "Spider_", { run: "run", run2: "run2", walk: "walk", fall: "fall_loop", idle: "idle01", idle2: "idle02" },
           [0, 1, 2, 3, 4, 5].map((t) => ({ tag: String(t), texture: ["spider_01_02_001.png", "spider_01_02_001.png", "spider_01_04_001.png", "spider_01_01_001.png", "spider_01_03_001.png", "spider_01_02_001.png"][t] })));
-        await ensureIcons(equippedBases());
+        await iconsP; await ensureIcons(equippedBases());
       },
       players,
       // Reads the wasm state for both players, runs the per-frame logic (dt in seconds) and rebuilds the layers
