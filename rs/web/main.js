@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=29a40bc";
-import { createEndFx } from "./endfx.js?v=29a40bc";
-import { createGL } from "./glr.js?v=29a40bc";
-import { createGLCtx } from "./glctx.js?v=29a40bc";
-import { showLoading } from "./loading.js?v=29a40bc";
+import { AudioFx } from "./audio_fx.js?v=45ac68d";
+import { createEndFx } from "./endfx.js?v=45ac68d";
+import { createGL } from "./glr.js?v=45ac68d";
+import { createGLCtx } from "./glctx.js?v=45ac68d";
+import { showLoading } from "./loading.js?v=45ac68d";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -732,7 +732,7 @@ async function main() {
   };
   // ---- Frame Windows + Hitbox trail -> GD (web/bottools.js): loaded only when the Frame Windows button is first pressed ----
   let BT = null, btLoading = null;
-  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=29a40bc").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=45ac68d").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
   E['Pop("Macro", 7)'] = () => {
     if (!MB.json) { alert("Load, create or record a macro first."); return; }
     if (mbState() === 1) { alert("Stop recording first."); return; }

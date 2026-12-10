@@ -17,6 +17,9 @@
     return { x: Number.isFinite(x) ? x : fx, y: Number.isFinite(y) ? y : fy };
   };
   const variantName = (n, v) => !n ? n : v === "glow" ? n.replace(/_001\.png$/, "_glow_001.png") : v === "overlay" ? n.replace(/_001\.png$/, "_2_001.png") : v === "extra" ? n.replace(/_001\.png$/, "_extra_001.png") : n;
+  // GD portal particle start -> end colours (GameObject::customSetup); portals whose colours live only in their plist keep upstream's
+  const GD_PORTAL_PC = { 45: [0xff9600, 0xff9600], 47: [0xff6400, 0xff6400], 111: [0xffc800, 0xff6400], 286: [0xffc800, 0xff6400], 287: [0x00c8ff, 0x0064ff], 660: [0x00c8ff, 0x0064ff],
+    745: [0x969696, 0x32324b], 1331: [0xc800ff, 0xc800ff], 1933: [0xffff00, 0xffc800], 2926: [0x00ff00, 0x00ff00], 747: [0x00ffff, 0x006496], 2902: [0x00ffff, 0x006496], 749: [0xffc800, 0xff6400], 2064: [0xffc800, 0xff6400] };
   const mixWhite = (c, amt) => {
     const t = clamp(Number(amt) || 0, 0, 1), col = Number.isFinite(Number(c)) ? Number(c) : 0xffffff;
     const r = (col >> 16) & 255, g = (col >> 8) & 255, b = col & 255;
@@ -982,6 +985,10 @@
             if (this.gdVis && ty === 6) { // GD's orb burst: an additive disc, radius 35 -> 5 (red 42), opacity up then down over 0.35 s
               const gc = ({ 36: 0xffc800, 141: 0xff00ff, 84: 0x00ffff, 1022: 0x00ff00, 1704: 0x00ff00, 1751: 0xff00ff, 1333: 0xff6400, 3004: 0xff32ff, 3027: 0xffc800, 1330: env.w.wd_channel_hex ? env.w.wd_channel_hex(1007) : 0 })[id];
               v.fx.push({ type: "gdburst", x, y: T - y, color: gc === undefined ? 0xffc800 : gc, r0: id === 1333 ? 84 : 70, t: 0, dur: 350 });
+            } else if (this.gdVis && isCoin) { // GD playCoinDestroyAnim: a filled wave 25 -> 5 and an outline 5 -> 60 (width 4), 0.3 s; grey/white for user coins
+              const user = !!(flags & 2);
+              v.fx.push({ type: "cwave", x, y: T - y, color: user ? 0xc8c8c8 : 0xffc800, r0: 25, r1: 5, fill: true, t: 0, dur: 300 });
+              v.fx.push({ type: "cwave", x, y: T - y, color: user ? 0xffffff : 0xffff00, r0: 5, r1: 60, lw: 4, t: 0, dur: 300 });
             } else v.fx.push({ type: "ring", x, y: T - y, color, max: isPad ? 82 : 68, t: 0, dur: 300 });
           } else if (kind === "shine") { // `_playPortalShine`: additive front (top layer) and back frames, alpha 0 -> 1 in 50 ms then -> 0 in 400 ms
             const [x, y, rot, k, flip] = a;
@@ -989,6 +996,10 @@
             for (const [name, top] of frames) v.fx.push({ type: "shine", name, top, x, y: T - y, rot: (rot || 0) * Math.PI / 180, flip: !!flip, t: 0, dur: 450 });
           } else if (kind === "pcirc" && !cfg.ldm && !o.menu) { // `spawnPortalCircle` (mirror portals): radius 100 -> 10, alpha up then down, 300 ms
             v.fx.push({ type: "pcirc", x: a[0], y: T - a[1], color: a[2], t: 0, dur: 300 });
+          } else if (kind === "gpc" && this.gdVis && !cfg.ldm && !o.menu) { // GD `spawnPortalCircle(colour, 50)` on a mode change / solo / teleport (same drawing as the mirror circle)
+            v.fx.push({ type: "pcirc", x: a[0], y: T - a[1], color: a[2], t: 0, dur: 300 });
+          } else if (kind === "wring" && this.gdVis && !cfg.ldm && !o.menu) { // GD toggleDartMode: CircleWave(0.4 s, fireColor1, 10 -> 60, outline 4) on the object layer
+            v.fx.push({ type: "cwave", x: a[0], y: T - a[1], color: v.primary(), r0: 10, r1: 60, lw: 4, t: 0, dur: 400 });
           } else if (kind === "tp") {
             v.streak.breakNext = true;
             if (cfg.ldm || o.menu) continue;
@@ -1003,7 +1014,7 @@
       // pad and portal particles (level.js `_spawnObject`: the pad emitters and the `portalParticle` emitters, culled like `_cullEmitters`)
       objFxStep(dtMs, o) {
         const F = this.objFx || (this.objFx = { pads: new Map(), portals: [] });
-        if (o.portalEm != null) { F.portals = o.portalEm ? o.portalEm.split("|").map((r) => { const [x, y, rot, color] = r.split(",").map(Number); return { x, y, rot: rot * Math.PI / 180, color, parts: [], acc: 0 }; }) : []; F.pads.clear(); }
+        if (o.portalEm != null) { F.portals = o.portalEm ? o.portalEm.split("|").map((r) => { const [x, y, rot, color, id] = r.split(",").map(Number); return { x, y, rot: rot * Math.PI / 180, color, gd: GD_PORTAL_PC[id], parts: [], acc: 0 }; }) : []; F.pads.clear(); }
         const off = cfg.ldm || window.enableParticles === false;
         const s = dtMs / 1000;
         const age = (list) => { for (let i = list.length - 1; i >= 0; i--) { const q = list[i]; q.age += dtMs; if (q.age >= q.life) { list.splice(i, 1); continue; } q.vx += (q.gx || 0) * s; q.vy += (q.gy || 0) * s; q.x += q.vx * s; q.y += q.vy * s; } };
@@ -1049,7 +1060,7 @@
         const F = this.objFx; if (!F) return;
         const mx = (sx) => (this.mirrorP ? sx + (W - 2 * sx) * this.mirrorP : sx);
         if (!top) for (const e of F.pads.values()) for (const q of e.parts) { const t = q.age / q.life; drawSquare("square.png", mx(q.x + ox), q.y + oy, 0.5 * (1 - t), 0.85 * (1 - t), e.tint, true); }
-        else for (const e of F.portals) if (e.on) for (const q of e.parts) { const t = q.age / q.life; drawSquare("square.png", mx(q.x + ox), q.y + oy, lerp(0.75, 0.125, t), 0.5 * (1 - t), e.color, true); }
+        else for (const e of F.portals) if (e.on) { const g = this.gdVis && e.gd; for (const q of e.parts) { const t = q.age / q.life; drawSquare("square.png", mx(q.x + ox), q.y + oy, lerp(0.75, 0.125, t), 0.5 * (1 - t), g ? mixColors(g[0], g[1], t) : e.color, true); } }
       },
       // GD Visuals orbs: the idle swirl (ringEffect.plist: radius mode, 20 -> 0, 360 deg/s, 0.3 +- 0.1 s, size 4 +- 2 -> 0, 100/s) and
       // the white outline when a player first touches an orb (5 -> 55 over 0.25 s), in WD px (GD units x 2)
@@ -1146,6 +1157,10 @@
               const al = f.t < 50 ? f.t / 50 : 1 - (f.t - 50) / 400, sxp = f.x + ox, mxp = this.mirrorP ? sxp + (W - 2 * sxp) * this.mirrorP : sxp;
               drawFrame({ img: fr.img, d: fr.d }, mxp, f.y + oy, f.rot, f.flip ? -1 : 1, 1, Math.max(0, al), 0xffffff, 1, 0);
             }
+          } else if (f.type === "cwave" && !top) { // CCCircleWave without fadeIn: radius r0 -> r1 and opacity 1 -> 0 together, additive, filled or a lw-wide outline
+            const sxp = f.x + ox, mxp = this.mirrorP ? sxp + (W - 2 * sxp) * this.mirrorP : sxp, hex = "#" + (f.color & 0xffffff).toString(16).padStart(6, "0");
+            ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = Math.max(0, 1 - t); ctx.beginPath(); ctx.arc(mxp, f.y + oy, Math.max(0, f.r0 + (f.r1 - f.r0) * t), 0, TAU);
+            if (f.fill) { ctx.fillStyle = hex; ctx.fill(); } else { ctx.strokeStyle = hex; ctx.lineWidth = f.lw; ctx.stroke(); } ctx.restore();
           } else if (f.type === "pcirc" && top) {
             const sxp = f.x + ox, mxp = this.mirrorP ? sxp + (W - 2 * sxp) * this.mirrorP : sxp;
             ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = Math.max(0, Math.min(1, t < 0.5 ? t * 2 : (1 - t) * 2)); ctx.fillStyle = "#" + (f.color & 0xffffff).toString(16).padStart(6, "0");
