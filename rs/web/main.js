@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=645fb3e";
-import { createEndFx } from "./endfx.js?v=645fb3e";
-import { createGL } from "./glr.js?v=645fb3e";
-import { createGLCtx } from "./glctx.js?v=645fb3e";
-import { showLoading } from "./loading.js?v=645fb3e";
+import { AudioFx } from "./audio_fx.js?v=856a1ee";
+import { createEndFx } from "./endfx.js?v=856a1ee";
+import { createGL } from "./glr.js?v=856a1ee";
+import { createGLCtx } from "./glctx.js?v=856a1ee";
+import { showLoading } from "./loading.js?v=856a1ee";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -114,7 +114,7 @@ async function main() {
   window.__WD.loadLevelText = (...a) => loadLevelText(...a); // test hook
   const loadLevelText = async (id, levelText) => {
     LEVEL_ID = id; window.__levelText = levelText; if (window.__levelNext) { window.__levelName = window.__levelNext.name; window.__levelSongId = window.__levelNext.song; window.__levelNext = null; } else { window.__levelName = ""; window.__levelSongId = 0; }
-    { let st = {}; try { st = JSON.parse(localStorage.getItem("gd_settings") || "{}") || {}; } catch (e) {} w.wd_set_ldm(st.enableLDM ? 1 : 0); if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(st.gdLowDetail ? 1 : 0); const gv = st.gdVisuals ? 1 : 0; if (w.wd_set_gd_vis) w.wd_set_gd_vis(gv); if (GL && GL.setGdAdditive) GL.setGdAdditive(gv); if (w.wd_set_gd_physics) w.wd_set_gd_physics(st.gdPhysics ? 1 : 0); }
+    { let st = {}; try { st = JSON.parse(localStorage.getItem("gd_settings") || "{}") || {}; } catch (e) {} w.wd_set_ldm(st.enableLDM ? 1 : 0); if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(st.gdLowDetail ? 1 : 0); const gv = st.gdVisuals ? 1 : 0; if (w.wd_set_gd_vis) w.wd_set_gd_vis(gv); if (GL && GL.setGdAdditive) GL.setGdAdditive(gv); if (w.wd_set_gd_physics) w.wd_set_gd_physics(st.gdPhysics ? 1 : 0); if (w.wd_set_gd_click_mode) w.wd_set_gd_click_mode(st.gdClickBetween ? 2 : 0); }
     w.wd_set_official(/^\d{5,}$/.test(id) ? 0 : 1);
     w.wd_visual_seed((Math.random() * 4294967295) >>> 0);
     {
@@ -127,6 +127,8 @@ async function main() {
     window.__loadBench = (n) => { const t0 = performance.now(); for (let k = 0; k < n; k++) { const [p, l] = put(levelText); w.wd_game_load_level(p, l); w.wd_game_after_load(); w.wd_game_restart_level(-1); } return (performance.now() - t0) / n; }; // test hook
     const T = [performance.now()];
     { const [p, l] = put(levelText); w.wd_game_load_level(p, l); } T.push(performance.now());
+    // GD Physics: PlayLayer::resetLevel reseeds the multi-target teleport pick from the clock each attempt; the port derives each attempt's seed from this base
+    if (w.wd_gd_portal_seed) w.wd_gd_portal_seed(2, BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000)));
     w.wd_mirror_enable(1);
     w.wd_game_after_load(); T.push(performance.now());
     w.wd_game_restart_level(-1); T.push(performance.now()); window.__loadT = T.slice(1).map((v, i) => +(v - T[i]).toFixed(1)); // test hook: ms of load / after_load / restart
@@ -523,8 +525,12 @@ async function main() {
   const kbCodes = (id) => { try { const m = JSON.parse(localStorage.getItem("gd_keybinds") || "{}") || {}; if (Array.isArray(m[id])) return m[id]; } catch (e) {} return KB_DEF[id] || []; };
   const kbIs = (id, code) => kbCodes(id).includes(code);
   const isJumpKey = (code) => kbIs("jump", code) || kbIs("jump2", code);
-  const down = (e) => { if (e.type === "keydown" && !isJumpKey(e.code)) return; if (!menuMode && !paused && !sliding && !held) { bump("gd_totalJumps"); bumpLevel("Jumps"); } held = true; e.preventDefault(); if (!ac) ensureAudio().then(() => startMusic(musicNow())); };
-  const up = (e) => { if (e.type === "keyup" && !isJumpKey(e.code)) return; held = false; };
+  // GD Physics: each change of the jump goes to the game with its event time (GJBaseGameLayer's queued buttons), and
+  // the frame's steps take them by time; nothing while paused (the pause lets go of the jump)
+  let gdHeld = false;
+  const gdInput = (on, e) => { if (on === gdHeld || paused || !w.wd_game_input || !readSettings().gdPhysics) return; gdHeld = on; w.wd_game_input(on ? 1 : 0, e.timeStamp > 0 ? e.timeStamp : performance.now()); };
+  const down = (e) => { if (e.type === "keydown" && !isJumpKey(e.code)) return; if (!menuMode && !paused && !sliding && !held) { bump("gd_totalJumps"); bumpLevel("Jumps"); } held = true; gdInput(true, e); e.preventDefault(); if (!ac) ensureAudio().then(() => startMusic(musicNow())); };
+  const up = (e) => { if (e.type === "keyup" && !isJumpKey(e.code)) return; held = false; gdInput(false, e); };
   addEventListener("keydown", down); addEventListener("keyup", up);
   const toGame = (e) => { const r = (canvas.style.display === "none" ? gcanvas : canvas).getBoundingClientRect(); const sc = Math.min(r.width / W, r.height / H); const ox = r.left + (r.width - W * sc) / 2, oy = r.top + (r.height - H * sc) / 2; return [(e.clientX - ox) / sc, (e.clientY - oy) / sc]; };
   for (const el of [canvas, gcanvas]) el.addEventListener("wheel", (e) => { const [x, y] = toGame(e); w.wd_ui_wheel(x, y, e.deltaY); e.preventDefault(); }, { passive: false });
@@ -616,6 +622,7 @@ async function main() {
   const doPause = () => {
     if (paused || menuMode || sliding || won) return; // `_pauseGame`: not in the menu, during the slide-in or after the level is won
     paused = true; if (ac) ac.suspend();
+    if (w.wd_game_pause) w.wd_game_pause(); gdHeld = false; // GD Physics: PlayLayer::pauseGame
     { let mm = "true"; try { mm = localStorage.getItem("menuMusicEnabled") || "true"; } catch (e) {} w.wd_ui_set_options(afx.userMusic(), afx.userSfx(), mm === "true" ? 1 : 0); } // the volume sliders start at the saved values
     const entry = levels.find((l) => l[2] === "level_" + LEVEL_ID);
     const [p, n] = put(window.__onlineName && /^\d{5,}$/.test(LEVEL_ID) ? window.__onlineName : (entry ? entry[1] : "Level"));
@@ -634,8 +641,8 @@ async function main() {
     };
     if (fromEnd) { afx.stopMusic(); fadeTo(1, 400).then(() => { back(); return fadeTo(0, 400); }); } else back();
   };
-  const doResume = () => { if (!paused) return; paused = false; w.wd_ui_pause(0, 0, 0, 0, 0); if (ac) ac.resume(); };
-  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, gdPhysics: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3, frameCounter: 0, frameStepper: 0, hd1080: 0 };
+  const doResume = () => { if (!paused) return; paused = false; if (w.wd_game_resume) w.wd_game_resume(); w.wd_ui_pause(0, 0, 0, 0, 0); if (ac) ac.resume(); };
+  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, gdPhysics: 0, gdClickBetween: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3, frameCounter: 0, frameStepper: 0, hd1080: 0 };
   let settingsRaw = null, settingsVal = {};
   // number options keep the ranges of their boxes (a stored 0, 1e300 or text would otherwise break the Options page and the sim)
   const NUM_RANGES = { speedHack: [0.1, 10, 1], respawnDelay: [0, 10, 1], cullDistance: [0, 3, 0] };
@@ -657,7 +664,7 @@ async function main() {
     w.wd_set_ldm(saved.enableLDM ? 1 : 0);
     if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(saved.gdLowDetail ? 1 : 0);
     if (w.wd_set_gd_vis) w.wd_set_gd_vis(saved.gdVisuals ? 1 : 0);
-    if (w.wd_set_gd_physics) w.wd_set_gd_physics(saved.gdPhysics ? 1 : 0);
+    if (w.wd_set_gd_physics) w.wd_set_gd_physics(saved.gdPhysics ? 1 : 0); if (w.wd_set_gd_click_mode) w.wd_set_gd_click_mode(saved.gdClickBetween ? 2 : 0);
     if (w.wd_set_guides) w.wd_set_guides(saved.enablePortalGuide ? 1 : 0, saved.enableOrbGuide ? 1 : 0);
     w.wd_game_set_hitbox_opts(saved.showHitboxes ? 1 : 0, saved.hitboxTrail ? 1 : 0, saved.hitboxesOnDeath ? 1 : 0);
     w.wd_ui_apply_hud();
@@ -733,7 +740,7 @@ async function main() {
   };
   // ---- Frame Windows + Hitbox trail -> GD (web/bottools.js): loaded only when the Frame Windows button is first pressed ----
   let BT = null, btLoading = null;
-  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=645fb3e").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=856a1ee").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
   E['Pop("Macro", 7)'] = () => {
     if (!MB.json) { alert("Load, create or record a macro first."); return; }
     if (mbState() === 1) { alert("Stop recording first."); return; }
@@ -1016,8 +1023,9 @@ async function main() {
 
   // no audio yet: a steady beat stands in for the music's level so the audio-reactive sprites move
   const beat = (ms) => 0.45 + 0.35 * Math.abs(Math.sin(ms / 1000 * Math.PI * 2));
-  const step = (dtMs) => {
+  const step = (dtMs, timed) => {
     w.wd_trig_time(performance.now());
+    if (timed && w.wd_game_input_frame && readSettings().gdPhysics) w.wd_game_input_frame(performance.now()); // GD Physics: this frame takes the queued jumps by time
     if (analyser) { w.wd_audio_live(1); analyser.getFloatTimeDomainData(peakBuf); let pk = 0; for (let k = 0; k < peakBuf.length; k++) { const v = Math.abs(peakBuf[k]); if (v > pk) pk = v; } w.wd_set_audio_peak(pk, afx.userMusic() * 0.8); } // audio.js `_effectiveVolume()`
     else w.wd_set_audio_meter(0.1); // no sound yet: the meter rests at 0.1, objects do not pulse
     const r = w.wd_game_update(dtMs, held ? 1 : 0);
@@ -1156,7 +1164,7 @@ async function main() {
       } else {
         stepQueue = 0; simDt = dt;
         if (stepMuted) { stepMuted = false; if (!menuMode && !wasDead) startMusic(musicNow()); }
-        step(dt);
+        step(dt, true);
       }
     }
     if (paused || window.WD_EDITOR_ON) simDt = paused ? 0 : dt;
