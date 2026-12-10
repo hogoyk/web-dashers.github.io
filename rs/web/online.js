@@ -7,13 +7,15 @@
   // `<host>/audio-proxy?url=<song>` a song. Every request tries the Web Dashers servers first; when they fail (or answer with a
   // block page), the same request goes on to the private server, if a password was entered (Settings, hidden spot right of the
   // panel). The next request starts with the Web Dashers servers again. Only a hash of what was typed is kept and sent.
-  const GD_PROXY_HOSTS = ["https://gd-proxy.webdashers.workers.dev"];
+  const GD_PROXY_HOSTS = ["https://ishy-gd-proxy.ishanarunraj.workers.dev", "https://gd-proxy.webdashers.workers.dev", "https://gd-proxy-v2.theblehlollipop.workers.dev", "https://webdashers.tungfallback.workers.dev"];
+  // upstream config.js `fetchSongById`: a song by id from this worker first
+  const SONG_WORKER = (id) => `https://fetchsongid.lasokar.workers.dev/?id=${encodeURIComponent(id)}`;
   const PRIVATE_HOSTS = ["https://wd-rs-gd.vercel.app"];
   const keyOf = () => { try { return localStorage.getItem("wd_sk") || ""; } catch (e) { return ""; } };
   // (code names for the little server label: the public host without its provider, the private one without anything that finds it)
   const hostList = () => {
     const k = keyOf();
-    return GD_PROXY_HOSTS.map((h) => ({ h, k: "", name: "gd-proxy.webdashers", ms: 8000 })).concat(k ? PRIVATE_HOSTS.map((h, i) => ({ h, k, name: "gd-proxy.alt" + (i ? i + 1 : ""), ms: 20000 })) : []);
+    return GD_PROXY_HOSTS.map((h) => ({ h, k: "", name: h.replace(/^https:\/\//, "").split(".").slice(0, 1)[0], ms: 8000 })).concat(k ? PRIVATE_HOSTS.map((h, i) => ({ h, k, name: "gd-proxy.alt" + (i ? i + 1 : ""), ms: 20000 })) : []);
   };
   let lastServer = "";
   const looksLikePage = (t) => /^\s*<(!doctype|html)/i.test(t);
@@ -248,6 +250,13 @@
   window.__songById = async (custom) => {
     const id = parseInt(custom) || 0;
     let songData = await songGet(custom);
+    if (!songData && id > 0) {
+      try {
+        const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 30000);
+        const r = await fetch(SONG_WORKER(id), { signal: ctrl.signal }).finally(() => clearTimeout(timer));
+        if (r.ok && !/text\/html|json/i.test(r.headers.get("content-type") || "")) { const buf = await r.arrayBuffer(); if (buf.byteLength >= 8192) { songData = buf; songPut(custom, buf.slice(0)); } }
+      } catch (e) {}
+    }
     if (!songData && id > 0) {
       const urls = []; let gone = false;
       if (id >= 10000000) urls.push(LIB_URL(id));

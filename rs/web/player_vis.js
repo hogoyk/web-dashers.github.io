@@ -912,7 +912,7 @@
             if (v.dashTimer >= 16.67) { v.dashTimer = 0; v.dashFrame = (v.dashFrame % 12) + 1; }
             if (!v.dashFrame) v.dashFrame = 1;
             const fr = getFrame(`playerDash2_${String(v.dashFrame).padStart(3, "0")}.png`);
-            if (fr) { const m = p.mini ? 0.6 : 1; v.items.push({ group: "dash", kind: "fx", fr, depth: 7, order: v.items.length, x: p.x, y: T - p.y, rot: Math.atan2(-(p.dashY || 0), p.speed * 0.9), sx: m, sy: p.gf ? -m : m, tint: 0xffffff, alpha: 1, additive: true }); }
+            if (fr) { const m = p.mini ? 0.6 : 1; v.items.push({ group: "dash", kind: "fx", fr, depth: 7, order: v.items.length, x: p.x, y: T - p.y, rot: Math.atan2(-(p.dashY || 0), Number.isFinite(p.speed) ? p.speed : 11.540004), sx: m, sy: p.gf ? -m : m, tint: 0xffffff, alpha: 1, additive: true }); }
           } else { v.dashFrame = 0; v.dashTimer = 0; }
           // particles and trails (`_updateParticles`)
           const live = !cfg.ldm && !o.menu && !p.dead && !v.ended && !v.hidden;
@@ -976,7 +976,7 @@
             const [x, y, ty, id, flags] = a, isPad = ty === 5, isCoin = ty === 7;
             let color;
             if (flags & 2) color = 0xd0d0d0; else if (isCoin) color = 0xffff00;
-            else color = ({ 35: 0xffff00, 36: 0xffff00, 67: 0x00ffff, 84: 0x00ffff, 1022: 0x00ff00, 1330: 0x000000, 1332: 0xff0000, 1333: 0xff0000, 140: 0xff00ff, 141: 0xff00ff, 1704: 0x00ff00, 1751: 0xff00ff })[id];
+            else color = ({ 35: 0xffff00, 36: 0xffff00, 67: 0x00ffff, 84: 0x00ffff, 1022: 0x00ff00, 1330: 0x000000, 1332: 0xff0000, 1333: 0xff0000, 140: 0xff00ff, 141: 0xff00ff, 1704: 0x00ff00, 1751: 0xff00ff, 3644: 0xff8c1a })[id];
             if (color === undefined) color = v.primary();
             if (this.gdVis && ty === 6) { // GD's orb burst: an additive disc, radius 35 -> 5 (red 42), opacity up then down over 0.35 s
               const gc = ({ 36: 0xffc800, 141: 0xff00ff, 84: 0x00ffff, 1022: 0x00ff00, 1704: 0x00ff00, 1751: 0xff00ff, 1333: 0xff6400, 3004: 0xff32ff, 3027: 0xffc800, 1330: env.w.wd_channel_hex ? env.w.wd_channel_hex(1007) : 0 })[id];
