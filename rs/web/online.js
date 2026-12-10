@@ -188,7 +188,6 @@
   for (let i = 0; i < 40; i++) {
     E[`Pop("OnView", ${i})`] = (ev, wd) => { const l = window.__onlineList && window.__onlineList[i]; if (l) { try { localStorage.setItem("viewedLevel_" + l.id, "1"); } catch (e) {} saveLevel(l); songInfo(wd, l); } };
     E[`Pop("OnPlay", ${i})`] = (ev, wd) => { const l = window.__onlineList && window.__onlineList[i]; if (l) playOnline(wd, l); };
-    E[`Pop("OnCopy", ${i})`] = (ev, wd) => { const l = window.__onlineList && window.__onlineList[i]; if (l) copyToEditor(wd, l); };
     // the delete button of the play menu: confirm, drop the level from the saved list, leave the menu
     E[`Pop("OnDeleteLevel", ${i})`] = (ev, wd) => {
       const l = window.__onlineList && window.__onlineList[i]; if (!l) return;
@@ -207,15 +206,6 @@
     const m = kv(raw.split("#")[0], ":");
     if (!m["4"]) throw new Error("no level data");
     return m;
-  };
-  // `_duplicateOnlineLevelToEditor`: a copy in My Levels
-  const copyToEditor = async (wd, l) => {
-    try {
-      const m = await download(l), ED = window.WD_ED; if (!ED) return;
-      const levels = ED.read(), id = ED.nextLocalId ? ED.nextLocalId(levels) : "local_" + Date.now();
-      levels.push({ createdId: id, levelName: l.name, description: l.desc || "", song: l.songName || "", levelLength: l.length || 0, status: "Copy", version: 1, levelString: m["4"], lastModified: Date.now() });
-      ED.write(levels);
-    } catch (e) { fail(wd, e); }
   };
 
   // custom songs are kept in IndexedDB once downloaded (the original's `SongDB`)

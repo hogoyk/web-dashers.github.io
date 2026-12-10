@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=17ac14e";
-import { createEndFx } from "./endfx.js?v=17ac14e";
-import { createGL } from "./glr.js?v=17ac14e";
-import { createGLCtx } from "./glctx.js?v=17ac14e";
-import { showLoading } from "./loading.js?v=17ac14e";
+import { AudioFx } from "./audio_fx.js?v=6c9aaa5";
+import { createEndFx } from "./endfx.js?v=6c9aaa5";
+import { createGL } from "./glr.js?v=6c9aaa5";
+import { createGLCtx } from "./glctx.js?v=6c9aaa5";
+import { showLoading } from "./loading.js?v=6c9aaa5";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -45,19 +45,23 @@ const fail = (e) => { document.body.insertAdjacentHTML("beforeend", `<pre style=
 window.addEventListener("error", (e) => fail(e.error || e.message));
 
 let loaded = 0, onLoaded = () => {}; // files finished, for the loading bar
+window.__loadedFiles = () => loaded; // test hook
 const loadImage = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => { loaded++; onLoaded(); res(i); }; i.onerror = () => rej(new Error("image " + url)); i.src = url; });
 const loadJson = async (url) => { const j = await (await fetch(url)).json(); loaded++; onLoaded(); return j; };
 const loadText = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url + " " + r.status); const t = await r.text(); loaded++; onLoaded(); return t; };
 
-// the sheets the game loads at the start; the editor's own two (its background / ground icons and the colour picker art) come when it opens
+// the sheets the game loads at the start
 const SHEET_NAMES = ["GJ_GameSheet", "GJ_GameSheet02", "GJ_GameSheet03", "GJ_GameSheet04", "GJ_GameSheetGlow", "GJ_GameSheetIcons", "GJ_WebSheet", "GJ_EditorSheet01", "PixelSheet_01", "GJ_ParticleSheet", "GJ_LaunchSheet", "FireSheet_01-hd"];
-const EDITOR_SHEETS = ["GJ_GameSheetEditor", "CCControlColourPickerSpriteSheet-uhd"];
 // lossless WebP copies of the big sheets (same pixels, about half the bytes); the rest stay PNG
 const WEBP_SHEETS = new Set(window.WD_WEBP_SHEETS || []);
 const sheetImage = (name) => SHEETS + name + (WEBP_SHEETS.has(name) ? ".webp" : ".png");
 const loadSheetFiles = (name) => Promise.all([loadText(SHEETS + name + ".json"), loadImage(sheetImage(name))]);
 // the plain images of the menus, by name (`standalone`), with their files
 const MENU_IMAGES = () => [["GJ_MenuBeta", "GJ_MenuBeta"], ["square04_001", "square04_001"], ["GJ_button01", "GJ_button_01"], ["sliderBar", "sliderBar"], ["sliderBar2", "sliderBar2"], ["slidergroove2", "slidergroove2"], ["GJ_square67", "GJ_square67"], ["GJ_button05", "GJ_button_05"], ["GJ_button02", "GJ_button_02"], ["square01_001", "square01_001"], ["GJ_square01", "GJ_square01"], ...["macroBot", "importMacro", "playbackMacro", "stopPlayback", "recordMacro", "stopRecord"].map((n) => [n, n])].map(([n, f]) => [n, `../ref/assets/sprites/${f}.png`]).concat(window.WD_ASSETS || []);
+
+// Images only popups show (How To Play, the macro bot's buttons): they are fetched when first drawn
+// (and in the background once the game is up), not at the start. The menus lay them out by these sizes (the files' own) before they are in.
+const LAZY_SIZES = {"tutorial_01": [610, 182], "tutorial_02": [610, 182], "tutorial_03": [610, 182], "tutorial_04": [610, 182], "tutorial_05": [610, 182], "macroBot": [157, 163], "importMacro": [78, 81], "playbackMacro": [314, 319], "stopPlayback": [314, 326], "recordMacro": [314, 326], "stopRecord": [314, 326]};
 
 async function main() {
   // Every file the start needs is asked for here, all at once: each step below then waits only for its own files. (They used to come one
@@ -67,13 +71,13 @@ async function main() {
   const beastP = [1, 2, 3, 4, 5].map((k) => loadText(SHEETS + `GJBeast0${k}_AnimDesc.json`).catch(() => null));
   const levelsSrcP = loadText("../ref/assets/scripts/game/allLevels.js").catch(() => null);
   const firstLevelP = loadText(`../ref/assets/levels/${LEVEL}.txt`).catch((e) => e);
-  const menuImagesP = MENU_IMAGES().map(([name, file]) => loadImage(file).then((img) => [name, img], () => [name, null]));
+  const menuImagesP = MENU_IMAGES().filter(([name]) => !LAZY_SIZES[name]).map(([name, file]) => loadImage(file).then((img) => [name, img], () => [name, null]));
   const fontsP = ["bigFont", "goldFont"].map((name) => Promise.all([loadText(`../ref/assets/fonts/${name}.fnt`), loadImage(`../ref/assets/fonts/${name}.png`)]));
   const refGroundP = loadImage("../ref/assets/game-ground/groundSquare_01_001.png").catch(() => null);
   const iconSheetsP = ["player_ball_00", "player_dart_00"].map((name) => loadSheetFiles(name).catch(() => null));
   for (const p of [...sheetsP, ...fontsP]) p.catch(() => {}); // (awaited below; this only keeps an early failure from being reported twice)
   let loading = null;
-  if (!params.get("noload")) { try { loading = await showLoading(ctx, SHEETS); const LOAD_ESTIMATE = 96; onLoaded = () => loading.progress(loaded / LOAD_ESTIMATE); } catch (e) { console.warn("loading screen", e); } }
+  if (!params.get("noload")) { try { loading = await showLoading(ctx, SHEETS); const LOAD_ESTIMATE = 89; onLoaded = () => loading.progress(loaded / LOAD_ESTIMATE); } catch (e) { console.warn("loading screen", e); } }
   if (params.get("noclip")) { try { const c = JSON.parse(localStorage.getItem("gd_settings") || "{}"); c.noclip = true; if (params.get("noclip") === "all") Object.assign(c, { noclipAccuracy: true, showFPS: true, showCPS: true }); localStorage.setItem("gd_settings", JSON.stringify(c)); } catch (e) {} } // test hook for benchmarks
   // ---- wasm ----
   const { instance } = await wasmP;
@@ -97,18 +101,6 @@ async function main() {
     atlas[name] = { frames, img };
   };
   await Promise.all(sheetsP.map((p) => p.then(([name, files]) => addSheet(name, files))));
-  // the editor's sheets, fetched the first time it opens (the colour picker finds colours in the pixels of its artwork, as
-  // `_openEditorColorPickerPopup` does with a canvas)
-  let editorSheetsP = null;
-  const loadEditorSheets = () => editorSheetsP || (editorSheetsP = Promise.all(EDITOR_SHEETS.map(async (name) => addSheet(name, await loadSheetFiles(name)))).then(() => {
-    if (w.wd_ui_sync_sizes) w.wd_ui_sync_sizes(); // the menus know a frame's size only once it is copied into them (wd_ui_new did that for the others)
-    const sheet = atlas["CCControlColourPickerSpriteSheet-uhd"];
-    const grab = (frame, size) => { const f = sheet.frames[frame].frame, c = document.createElement("canvas"); c.width = c.height = size; const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(sheet.img, f.x, f.y, f.w, f.h, 0, 0, size, size); return g.getImageData(0, 0, size, size).data; };
-    [["huePickerBackground.png", 252], ["colourPickerBackground.png", 185], ["colourPickerShadow.png", 185], ["colourPickerOverlay.png", 185]].forEach(([fr, sz], k) => {
-      const px = grab(fr, sz), p = w.wd_alloc(px.length); new Uint8Array(w.memory.buffer, p, px.length).set(px); w.wd_ed_cp_tex(k, p, px.length);
-    });
-  }).catch((e) => { editorSheetsP = null; throw e; }));
-  window.__loadEditorSheets = loadEditorSheets;
 
   // ---- BeastAnim descriptions, mirror portals ----
   await Promise.all(beastP.map(async (p, i) => {
@@ -119,8 +111,8 @@ async function main() {
   const flushStorage = () => { try { for (const [k, v] of JSON.parse(text(w.wd_coins_outbox()))) localStorage.setItem(k, v); } catch (e) {} };
 
   // ---- level (can be switched from the level select) ----
-  // the sprite images of the level in the game (`wd_render_frames` lists them by index); the editor builds a new table whenever it rebuilds its view
-  let frameNames = [], edFramesVer = -1, glImages = [], textReady = false; // textReady: the bitmap font is loaded (text objects can be drawn)
+  // the sprite images of the level in the game (`wd_render_frames` lists them by index)
+  let frameNames = [], glImages = [], textReady = false; // textReady: the bitmap font is loaded (text objects can be drawn)
   function loadFrameTable() {
     const frameTable = JSON.parse(text(w.wd_render_frames()));
     frameNames = frameTable;
@@ -145,6 +137,18 @@ async function main() {
   }
   let LEVEL_ID = LEVEL, info = {}, bgImg = null, groundImg = null, ground2Img = null, frames = [];
   const standalone = {}; window.__standalone = standalone;
+  // the popup-only images (LAZY_SIZES): fetched the first time something draws them
+  const lazyFiles = new Map(), lazyStarted = new Set();
+  const loadLazy = (name) => {
+    if (lazyStarted.has(name) || !lazyFiles.has(name)) return;
+    lazyStarted.add(name);
+    loadImage(lazyFiles.get(name)).then((img) => {
+      standalone[name] = img;
+      const [w0, h0] = LAZY_SIZES[name];
+      if (img.width !== w0 || img.height !== h0) { console.warn("LAZY_SIZES is out of date for", name, img.width, img.height); const [p, l] = put("/" + name); w.wd_ui_size(p, l, img.width, img.height); }
+    }, () => lazyStarted.delete(name));
+  };
+  const standaloneImg = (name) => { const img = standalone[name]; if (!img) loadLazy(name); return img; };
   const loadLevel = async (id) => loadLevelText(id, await loadText(`../ref/assets/levels/${id}.txt`));
   window.__WD.loadLevelText = (...a) => loadLevelText(...a); // test hook
   const loadLevelText = async (id, levelText) => {
@@ -181,13 +185,14 @@ async function main() {
   // an online level (web/online.js): the level text was downloaded, start it like a level picked in the level select
   // a black cover over everything (the scene's `fadeOut` rectangle / camera fade); `fadeTo` resolves when it got there
   let fadeA = 0, fade = null;
-  const fadeTo = (to, ms) => new Promise((res) => { if (ms <= 0) { fadeA = to; fade = null; res(); } else fade = { from: fadeA, to, t0: performance.now(), ms, res }; });
+  const INSTANT_UI = true; // this fork has no screen transitions: the cover is there (or gone) at once
+  const fadeTo = (to, ms) => new Promise((res) => { if (ms <= 0 || INSTANT_UI) { fadeA = to; fade = null; res(); } else fade = { from: fadeA, to, t0: performance.now(), ms, res }; });
   const stepFade = (now) => { if (!fade) return; const k = Math.min(1, (now - fade.t0) / fade.ms); fadeA = fade.from + (fade.to - fade.from) * k; if (k >= 1) { const r = fade.res; fade = null; r(); } };
   window.__onlinePress = () => { afx.stopMusic(); afx.playEffect("playSound_01", { volume: 1 }); };
   window.__playOnline = async (info) => {
     loadingLevel = true; window.__onlineName = info.name; window.__onlineActive = true;
     try {
-      await fadeTo(1, 150); w.wd_on_close(); if (w.wd_em_close) w.wd_em_close(); window.__createdPlayId = info.created || null; // a created level: quitting goes back to its level view // `_closePlayMenu(false, restart)`: the screen goes black in 150 ms, then the scene restarts into the level
+      await fadeTo(1, 150); w.wd_on_close(); w.wd_em_close(); // `_closePlayMenu(false, restart)`: the screen goes black in 150 ms, then the scene restarts into the level
       window.__songData = info.songData || null; songBuf = null;
       await ensureAudio(); if (ac && !songBuf && window.__songData) { try { songBuf = await ac.decodeAudioData(window.__songData.slice(0)); } catch (e) { songBuf = null; } }
       window.__levelNext = { name: info.name, song: info.song || 0 }; await loadLevelText(info.id, info.text); w.wd_menu_mode(0);
@@ -208,6 +213,7 @@ async function main() {
   // ---- UI (menus) ----
   w.wd_ui_new(W);
   for (const [name, img] of await Promise.all(menuImagesP)) { if (img) { standalone[name] = img; const [p, l] = put("/" + name); w.wd_ui_size(p, l, img.width, img.height); } }
+  for (const [name, file] of MENU_IMAGES()) { const sz = LAZY_SIZES[name]; if (!sz) continue; lazyFiles.set(name, file); const [p, l] = put("/" + name); w.wd_ui_size(p, l, sz[0], sz[1]); }
   const fonts = {};
   for (const [k, name] of ["bigFont", "goldFont"].entries()) {
     const [fnt, img] = await fontsP[k];
@@ -450,7 +456,7 @@ async function main() {
       if (kind === 0) {
         const [a, f] = table[ub[o + 13]];
         let img, d;
-        if (a === "") { img = standalone[f]; d = img && { frame: { x: 0, y: 0, w: img.width, h: img.height }, sourceSize: { w: img.width, h: img.height }, spriteSourceSize: { x: 0, y: 0 } }; }
+        if (a === "") { img = standaloneImg(f); d = img && { frame: { x: 0, y: 0, w: img.width, h: img.height }, sourceSize: { w: img.width, h: img.height }, spriteSourceSize: { x: 0, y: 0 } }; }
         else { const at = atlas[a]; img = at && at.img; d = at && at.frames[f]; }
         if (img && d) {
           const fl = ub[o + 8], sw2 = d.sourceSize.w, sh2 = d.sourceSize.h;
@@ -492,7 +498,7 @@ async function main() {
         if (slash > 0) {
           const at = atlas[key.slice(0, slash)], d = at && at.frames[key.slice(slash + 1)];
           if (d) { img = at.img; fx = d.frame.x; fy = d.frame.y; fw = d.frame.w; fh = d.frame.h; uw = d.sourceSize ? d.sourceSize.w : fw; uh = d.sourceSize ? d.sourceSize.h : fh; tx0 = d.spriteSourceSize ? d.spriteSourceSize.x : 0; ty0 = d.spriteSourceSize ? d.spriteSourceSize.y : 0; }
-        } else { img = standalone[key]; if (img) { fw = uw = img.width; fh = uh = img.height; } }
+        } else { img = standaloneImg(key); if (img) { fw = uw = img.width; fh = uh = img.height; } }
         if (img) {
           const x0 = ub[o + 1], y0 = ub[o + 2], W2 = ub[o + 12], H2 = ub[o + 13], b = ub[o + 15], tint = ub[o + 14];
           const grayN = !!(ub[o + 8] & 16), prep = grayN || (tint >= 0 && tint !== 0xffffff); // greyscale nodes and tinted ones are drawn from a prepared copy of the frame
@@ -548,7 +554,7 @@ async function main() {
   // ---- input ----
   let held = false;
   // ---- keybinds: gd_keybinds = { action: [KeyboardEvent.code, ...] } with the defaults of `_loadKeybinds`
-  const KB_DEF = { jump: ["Space", "KeyG", "KeyL", "KeyW"], jump2: ["ArrowUp", "KeyH"], pause: [], restart: ["KeyR"], noclip: ["KeyN"], showHitboxes: ["KeyH"], practice: ["KeyP"], startPosPrev: ["KeyQ"], startPosNext: ["KeyE"], saveCheckpoint: ["KeyZ"], deleteCheckpoint: ["KeyX"], editorTab1: ["Digit1"], editorTab2: ["Digit2"], editorTab3: ["Digit3"], editorMoveUp: ["KeyW"], editorMoveLeft: ["KeyA"], editorMoveDown: ["KeyS"], editorMoveRight: ["KeyD"], toggleMusic: ["KeyM"], screenshot: ["F2"], debugMode: ["F1"], zoomIn: ["Equal"], zoomOut: ["Minus"], toggleUI: ["KeyU"], frameStep: ["KeyF"] };
+  const KB_DEF = { jump: ["Space", "KeyG", "KeyL", "KeyW"], jump2: ["ArrowUp", "KeyH"], pause: [], restart: ["KeyR"], noclip: ["KeyN"], showHitboxes: ["KeyH"], practice: ["KeyP"], startPosPrev: ["KeyQ"], startPosNext: ["KeyE"], saveCheckpoint: ["KeyZ"], deleteCheckpoint: ["KeyX"], toggleMusic: ["KeyM"], screenshot: ["F2"], debugMode: ["F1"], zoomIn: ["Equal"], zoomOut: ["Minus"], toggleUI: ["KeyU"], frameStep: ["KeyF"] };
   const kbCodes = (id) => { try { const m = JSON.parse(localStorage.getItem("gd_keybinds") || "{}") || {}; if (Array.isArray(m[id])) return m[id]; } catch (e) {} return KB_DEF[id] || []; };
   const kbIs = (id, code) => kbCodes(id).includes(code);
   const isJumpKey = (code) => kbIs("jump", code) || kbIs("jump2", code);
@@ -582,71 +588,6 @@ async function main() {
     w.wd_ui_end_coins(main ? 1 : 0, count, o ? o.run : 0, o ? o.saved : saved);
   };
   const restarted = () => { pvRestart = true; saveBest(); bump("gd_totalAttempts"); bumpLevel("Attempts"); attempts++; w.wd_ui_attempt(attempts, w.wd_game_scene(0)); if (practiceOn && !readSettings().practiceMusicSync) { if (!source) startMusic(info.musicOffset || 0); } else startMusic(musicNow()); }; // practice without music sync keeps the song playing
-  // ---- level editor host glue ----
-  const edDown = new Set();
-  addEventListener("keydown", (e) => { if (window.WD_EDITOR_ON && e.key.startsWith("Arrow")) { edDown.add(e.key); e.preventDefault(); } });
-  addEventListener("keyup", (e) => edDown.delete(e.key));
-  const edJump = new Set();
-  addEventListener("keydown", (e) => { if (window.WD_EDITOR_ON && kbIs("jump", e.code)) { edJump.add(e.code); e.preventDefault(); } });
-  addEventListener("keyup", (e) => edJump.delete(e.code));
-  const edKeys = () => (edDown.has("ArrowLeft") ? 1 : 0) | (edDown.has("ArrowRight") ? 2 : 0) | (edDown.has("ArrowUp") ? 4 : 0) | (edDown.has("ArrowDown") ? 8 : 0) | (edJump.size ? 16 : 0);
-  // playtest: the music follows the start / pause / stop of the playtest (`_startEditorPlaytest` .. `_stopEditorPlaytest`)
-  let edPtEvent = 0, edSongKey = null;
-  // the song of the level being edited (the one picked in the level settings, else the saved one), and where the playtest starts in it:
-  // the level's own song offset (`kA13`) plus the offset of the start position it begins at
-  const edSongId = () => { const pid = w.wd_ed_pending_song(); if (!Number.isNaN(pid)) return pid; const rec = (window.WD_ED ? window.WD_ED.read() : []).find((x) => x.createdId === window.__edId); return rec && Number.isFinite(rec.songId) ? rec.songId : -1; };
-  const edMusicStart = () => { let lvl = 0; try { lvl = JSON.parse(text(w.wd_render_info())).musicOffset || 0; } catch (e) {} return lvl + w.wd_ed_pt(3); };
-  const edLoadSong = async () => {
-    try {
-      await ensureAudio();
-      const id = edSongId(); let data = null;
-      if (id > 0 && window.__songById) data = await window.__songById(id);
-      else { const e = (window.__allLevels || [])[Math.max(0, -id - 1)]; if (e) { const r = await fetch(`../ref/assets/music/${e[4] || String(e[1]).replaceAll(" ", "")}.mp3`); if (r.ok) data = await r.arrayBuffer(); } }
-      if (data && ac) { songBuf = await ac.decodeAudioData(data.slice(0)); edSongKey = id; }
-    } catch (e) { console.warn("editor song", e); }
-  };
-  const edPtStep = () => {
-    if (w.wd_ed_pt(1)) {
-      w.wd_trig_time(performance.now());
-      if (analyser) { w.wd_audio_live(1); analyser.getFloatTimeDomainData(peakBuf); let pk = 0; for (let k = 0; k < peakBuf.length; k++) { const v = Math.abs(peakBuf[k]); if (v > pk) pk = v; } w.wd_set_audio_peak(pk, afx.userMusic() * 0.8); } else w.wd_set_audio_meter(0.1);
-    }
-    const ev = w.wd_ed_pt(0);
-    if (ev !== edPtEvent) {
-      edPtEvent = ev;
-      if (params.get("sim")) { /* headless picture: no sound */ }
-      else if (w.wd_ed_pt(1) && !w.wd_ed_pt(2)) { if (edSongKey === edSongId() && songBuf) { if (ac) ac.resume(); startMusic(edMusicStart()); } else edLoadSong().then(() => { if (w.wd_ed_pt(1) && !w.wd_ed_pt(2)) startMusic(edMusicStart()); }); }
-      else if (w.wd_ed_pt(1)) { if (ac) ac.suspend(); }
-      else { stopSong(); if (ac) ac.resume(); }
-    }
-  };
-  // the green / cyan path of the playtest and the red crosses of its deaths, drawn in the world
-  const drawEdMarks = (ox, oy) => {
-    if (!window.WD_EDITOR_ON) return;
-    const n = w.wd_ed_marks(); if (!n) return;
-    const a = new Float64Array(w.memory.buffer, w.wd_ed_marks_ptr(), n * 6);
-    ctx.save(); ctx.lineCap = "butt";
-    for (let i = 0; i < n; i++) {
-      const o = i * 6;
-      if (a[o] === 0) { ctx.strokeStyle = "#" + (a[o + 5] | 0).toString(16).padStart(6, "0"); ctx.globalAlpha = 0.95; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(a[o + 1] + ox, a[o + 2] + oy); ctx.lineTo(a[o + 3] + ox, a[o + 4] + oy); ctx.stroke(); }
-      else { const x = a[o + 1] + ox, y = a[o + 2] + oy, sz = 28; ctx.strokeStyle = "#ff0000"; ctx.globalAlpha = 1; ctx.lineWidth = 13; ctx.beginPath(); ctx.moveTo(x - sz, y - sz); ctx.lineTo(x + sz, y + sz); ctx.moveTo(x - sz, y + sz); ctx.lineTo(x + sz, y - sz); ctx.stroke(); }
-    }
-    ctx.restore();
-  };
-  window.__startEditor = async (levelString, createdId) => {
-    await loadEditorSheets();
-    await loadLevelText("editor", levelString);
-    w.wd_ui_start_game(); w.wd_menu_mode(0); menuMode = false; won = false;
-    const [p, n] = put(levelString), [ip, il] = put(createdId || "");
-    w.wd_ed_open(p, n, ip, il);
-    try { // the official song names and the song of this level for the level settings
-      const rec = (window.WD_ED ? window.WD_ED.read() : []).find((x) => x.createdId === createdId);
-      const [sp, sl] = put(JSON.stringify((window.__allLevels || []).map((l) => l[1])));
-      w.wd_ed_set_songs(sp, sl, rec && Number.isFinite(rec.songId) ? rec.songId : -1);
-    } catch (e) {}
-    try { w.wd_ed_set_glow(JSON.parse(localStorage.getItem("gd_settings") || "{}").showEditorGlow ? 1 : 0); } catch (e) {} // `window.showEditorGlow` (off by default)
-    window.WD_EDITOR_ON = true;
-  };
-  window.__stopEditor = () => { window.WD_EDITOR_ON = false; w.wd_ed_close(); };
   const doPause = () => {
     if (paused || menuMode || sliding || won) return; // `_pauseGame`: not in the menu, during the slide-in or after the level is won
     paused = true; if (ac) ac.suspend();
@@ -663,8 +604,7 @@ async function main() {
     const back = () => {
       sliding = false; doResume(); won = false; w.wd_ui_close_end(); if (source) { try { source.stop(); } catch (e) {} } menuMode = true; w.wd_menu_mode(1); w.wd_ui_main_menu_again(); afx.enterMenu();
       // back where the level was picked: the play menu of an online level, the level select for the main levels (`_onlineReturnToPlayMenu`, `_mainLevelReturnToSelect`)
-      if (window.__createdPlayId) { const id = window.__createdPlayId; window.__createdPlayId = null; if (window.WD_ED) { window.WD_ED.push({ w, put, text }); const [p, n] = put(id); w.wd_em_open_new(p, n); } }
-      else if (window.__onlineActive) { const i = w.wd_on_reopen(); if (i >= 0) { const h = window.WD_EVENTS[`Pop("OnView", ${i})`]; if (h) h("", { w, put, text, params }); } }
+      if (window.__onlineActive) { const i = w.wd_on_reopen(); if (i >= 0) { const h = window.WD_EVENTS[`Pop("OnView", ${i})`]; if (h) h("", { w, put, text, params }); } }
       else { const idx = visibleLevels.findIndex((l) => l[2] === "level_" + LEVEL_ID); if (idx >= 0) { pushLevels(idx); pushProgress(); w.wd_ui_open_level_select(); } }
     };
     if (fromEnd) { afx.stopMusic(); fadeTo(1, 400).then(() => { back(); return fadeTo(0, 400); }); } else back();
@@ -768,7 +708,7 @@ async function main() {
   };
   // ---- Frame Windows + Hitbox trail -> GD (web/bottools.js): loaded only when the Frame Windows button is first pressed ----
   let BT = null, btLoading = null;
-  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=17ac14e").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=6c9aaa5").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
   E['Pop("Macro", 7)'] = () => {
     if (!MB.json) { alert("Load, create or record a macro first."); return; }
     if (mbState() === 1) { alert("Stop recording first."); return; }
@@ -840,22 +780,15 @@ async function main() {
     const t = document.activeElement; if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     if ((e.ctrlKey || e.metaKey) && !/^(Control|Meta)/.test(e.code)) return;
     if (w.wd_gar_is_open() && e.code === "Escape") { w.wd_gar_close(); e.preventDefault(); return; }
-    if (menuMode || paused || won || window.WD_EDITOR_ON || w.wd_ui_menu_active()) { // menu shortcuts
+    if (menuMode || paused || won || w.wd_ui_menu_active()) { // menu shortcuts
       // a jump key does what the game-scene `update` does in a menu: open the level select, start the shown level, resume after a pause (75 ms later)
-      const jumpInMenu = !window.WD_EDITOR_ON && !won && isJumpKey(e.code);
+      const jumpInMenu = !won && isJumpKey(e.code);
       if (jumpInMenu && e.repeat) { e.preventDefault(); return; }
       const [cp, cl] = put(jumpInMenu ? "Enter" : e.code);
       if (jumpInMenu && paused) { if (!w.wd_ui_menu_key_probe(cp, cl)) { /* a popup is open */ } else { setTimeout(() => { const [p2, l2] = put("Enter"); w.wd_ui_menu_key(p2, l2); }, 75); e.preventDefault(); return; } }
       else if (w.wd_ui_menu_key(cp, cl)) { e.preventDefault(); return; }
     }
     const k = (id) => kbIs(id, e.code);
-    if (window.WD_EDITOR_ON) { // the editor: tabs, moving the selection, zoom
-      const act = [["editorTab1", 0], ["editorTab2", 1], ["editorTab3", 2], ["editorMoveUp", 3], ["editorMoveLeft", 4], ["editorMoveDown", 5], ["editorMoveRight", 6], ["zoomIn", 7], ["zoomOut", 8]];
-      for (const [id, n] of act) if (k(id) && (!e.repeat || n >= 3)) { w.wd_ed_key_action(n, e.shiftKey ? 0 : 1); if (n >= 3 && n <= 6 && !kbIs("jump", e.code)) e.preventDefault(); }
-      if (k("toggleMusic") && !e.repeat) { if (ac) { if (ac.state === "running") ac.suspend(); else ac.resume(); } }
-      if (k("screenshot") && !e.repeat) { shotNext = true; e.preventDefault(); }
-      return;
-    }
     if (k("toggleMusic") && !e.repeat) { if (ac) { if (ac.state === "running") ac.suspend(); else ac.resume(); } }
     if (k("screenshot") && !e.repeat) { shotNext = true; e.preventDefault(); }
     if (k("debugMode") && !e.repeat) { toggleSetting("showFPS"); e.preventDefault(); }
@@ -875,7 +808,7 @@ async function main() {
     if (k("noclip")) toggleSetting("noclip");
     if (k("showHitboxes")) toggleSetting("showHitboxes");
   });
-  addEventListener("keydown", (e) => { if (e.code === "Escape" && !menuMode && !window.WD_EDITOR_ON) { if (paused) quitToMenu(); else if (!sliding && !won) doPause(); else if (won) quitToMenu(); } });
+  addEventListener("keydown", (e) => { if (e.code === "Escape" && !menuMode) { if (paused) quitToMenu(); else if (!sliding && !won) doPause(); else if (won) quitToMenu(); } });
 
   // ---- frame ----
   let last = performance.now(), frame = 0, fps = 0, acc = 0;
@@ -910,9 +843,9 @@ async function main() {
     const camX = buf[0], camY = buf[1], count = buf[2] | 0, tiles = buf[18] | 0;
     const shakeX = buf[31] || 0, shakeY = buf[32] || 0;
     pvHidden = !!buf[27];
-    const useGL = !!GL && !(buf[33] > 0); // the editor view still draws with canvas 2D
+    const useGL = !!GL;
     let firstTop = 0;
-    const glAll = !!ctx.isGL; // everything (also the editor view, the HUD and the menus) goes into the WebGL canvas
+    const glAll = !!ctx.isGL; // everything (also the HUD and the menus) goes into the WebGL canvas
     if (!glAll && glShown !== useGL) { glShown = useGL; gcanvas.style.visibility = useGL ? "visible" : "hidden"; }
     if (useGL && !glAll) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H); ctx.restore(); }
     // background
@@ -937,7 +870,7 @@ async function main() {
       firstTop = w.wd_gl_first_top();
       if (nq > 0) GL.raw(new Float32Array(w.memory.buffer, w.wd_gl_verts_ptr(), nq * 32), new Uint32Array(w.memory.buffer, w.wd_gl_runs_ptr(), w.wd_gl_runs_len()), glImages, nq);
       }
-      endfx.drawWall(ox0, oy0, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !w.wd_ui_menu_active() && !window.WD_EDITOR_ON, GL.frame);
+      endfx.drawWall(ox0, oy0, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !w.wd_ui_menu_active(), GL.frame);
       if (!glAll) GL.end(); // (with everything in WebGL the frame ends after the HUD and menus: `endFrame`)
     } else if (!glAll) {
     // background
@@ -959,28 +892,6 @@ async function main() {
     }
     // level objects (normal layer first, then the player, then the top layer)
     const base = 40 + tiles;
-    if (buf[33] > 0) { // level editor: static level seen through the editor camera
-      const z = buf[33]; ctx.save(); ctx.scale(z, z);
-      const ex = -buf[34] / z, ey = -buf[35] / z;
-      for (let k = 0; k < count; k++) {
-        const o = base + k * 12; const fr = frames[buf[o]] || textFrame(buf[o]); if (!fr) continue;
-        const sx = (buf[o + 1] + ex) * z, sy = (buf[o + 2] + ey) * z; if (sx < -400 || sx > W + 400 || sy < -400 || sy > H + 400) continue;
-        drawFrame(fr, buf[o + 1] + ex, buf[o + 2] + ey, buf[o + 3], buf[o + 4], buf[o + 5], buf[o + 6], buf[o + 7], buf[o + 8], buf[o + 9]);
-      }
-      drawEdMarks(ex, ey);
-      ctx.restore();
-      // grid (`_updateEditorGrid`)
-      const gs = 60, camX = buf[34] / z, camY2 = buf[35] / z;
-      ctx.strokeStyle = "rgba(0,0,0,0.4)"; ctx.lineWidth = 1; ctx.beginPath();
-      for (let x = -camX % gs; x < W / z + gs; x += gs) { ctx.moveTo(x * z + 0.5, 0); ctx.lineTo(x * z + 0.5, H); }
-      for (let y = (-camY2 - 20) % gs; y < H / z + gs; y += gs) { ctx.moveTo(0, y * z + 0.5); ctx.lineTo(W, y * z + 0.5); }
-      ctx.stroke();
-      ctx.strokeStyle = "#fff"; ctx.beginPath();
-      const sl = -buf[34]; if (sl >= -50 && sl <= W + 50) { ctx.moveTo(sl + 0.5, 0); ctx.lineTo(sl + 0.5, H); }
-      const gl = (-20 + 60 * 8) * z - buf[35]; if (gl >= -50 && gl <= H + 50) { ctx.moveTo(0, gl + 0.5); ctx.lineTo(W, gl + 0.5); }
-      ctx.stroke();
-      return buf;
-    }
     const ox = -camX + shakeX, oy = camY + shakeY;
     let i = useGL ? firstTop : 0;
     for (; i < count; i++) {
@@ -990,7 +901,7 @@ async function main() {
       const fr = frames[buf[o]]; if (!fr) continue;
       drawFrame(fr, buf[o + 1] + ox, buf[o + 2] + oy, buf[o + 3], buf[o + 4], buf[o + 5], buf[o + 6], buf[o + 7], buf[o + 8], buf[o + 9]);
     }
-    if (!useGL) endfx.drawWall(ox, oy, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !w.wd_ui_menu_active() && !window.WD_EDITOR_ON);
+    if (!useGL) endfx.drawWall(ox, oy, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !w.wd_ui_menu_active());
     pv.drawWorld(ox, oy);
     endfx.drawPortalParticles(ox, oy);
     for (; i < count; i++) {
@@ -999,7 +910,6 @@ async function main() {
       drawFrame(fr, buf[o + 1] + ox, buf[o + 2] + oy, buf[o + 3], buf[o + 4], buf[o + 5], buf[o + 6], buf[o + 7], buf[o + 8], buf[o + 9]);
     }
     pv.drawTop(ox, oy);
-    drawEdMarks(ox, oy);
     // ground
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
     if (groundImg && glAll) { // the tint is a vertex colour (multiply, alpha kept), no coloured copy of the tile
@@ -1062,7 +972,8 @@ async function main() {
     pollSlide();
   };
 
-  if (loading) { if (params.get("loadhold")) await new Promise((r) => setTimeout(r, Number(params.get("loadhold")))); await loading.done(); } // loadhold: test hook, keeps the loading screen up
+  if (loading) { if (params.get("loadhold")) await new Promise((r) => setTimeout(r, Number(params.get("loadhold")))); window.__loadedAtDone = loaded; await loading.done(); }
+  setTimeout(() => { for (const name of lazyFiles.keys()) loadLazy(name); }, 4000); // the popup-only images, after the start // loadhold: test hook, keeps the loading screen up
   if (GX) { ctx = GX; ctx2d.setTransform(1, 0, 0, 1, 0, 0); ctx2d.clearRect(0, 0, W, H); canvas.style.display = "none"; gcanvas.style.visibility = "visible"; } // one canvas from here on
   if (AUTO) {
     // headless: fixed 60 fps, scripted jumps, draw the last frame
@@ -1114,13 +1025,8 @@ async function main() {
       }
       held = JUMP > 0 && (f % JUMP) < 8;
       if (params.get("endnear") && f === 1 && !menuMode) w.wd_game_set_end(w.wd_game_scene(0) + 1100); // test hook: the end portal just ahead
-      w.wd_ui_step(1000 / 60); if (!window.WD_EDITOR_ON) { w.wd_trig_time(f * 16.6667); w.wd_set_audio_meter(beat(f * 16.6667)); } // the editor view does not step the triggers
-      if (window.WD_EDITOR_ON && params.get("edpt") && f >= Number(params.get("edpt")) && !window.__edptDone) { window.__edptDone = true; w.wd_ed_playtest(0); } // test hook: start the playtest at this frame
-      if (window.WD_EDITOR_ON && params.get("edop") && f >= Number(params.get("edop")) && !window.__edopDone) { window.__edopDone = true; w.wd_ed_playtest(Number(params.get("edopn") || 4)); } // test hook: open a popup (4 level settings, 5 start options, 6 background picker, 7 speed picker)
-      if (window.WD_EDITOR_ON && params.get("edpm") && f >= Number(params.get("edpm")) && !window.__edpmDone) { window.__edpmDone = true; w.wd_ed_playtest(3); } // test hook: open the pause menu
-      if (window.WD_EDITOR_ON) { edPtStep(); w.wd_ed_frame(1000 / 60, edKeys() | (held ? 16 : 0)); { const v = w.wd_ed_frames_ver(); if (v !== edFramesVer) { edFramesVer = v; loadFrameTable(); } } }
-      if (window.WD_EDITOR_ON && w.wd_ed_pt(1)) pvStep(1 / 60);
-      const rr = window.WD_EDITOR_ON ? 0 : w.wd_game_update(1000 / 60, held ? 1 : 0);
+      w.wd_ui_step(1000 / 60); w.wd_trig_time(f * 16.6667); w.wd_set_audio_meter(beat(f * 16.6667));
+      const rr = w.wd_game_update(1000 / 60, held ? 1 : 0);
       pollSlide();
       handleUi();
       if (!menuMode && !paused) w.wd_ui_hud_update(Math.max(0, Math.min(100, w.wd_game_scene(0) * 0)));
@@ -1129,7 +1035,7 @@ async function main() {
     }
     await sleep(500);
     const b = render(); camXUi = b[0]; camYUi = b[1]; drawUi(); endFrame();
-    hud.textContent = menuMode ? "" : `frame ${SIM} x=${b[3].toFixed(0)}` + (window.WD_EDITOR_ON ? ` pt event=${w.wd_ed_pt(0)} active=${w.wd_ed_pt(1)} paused=${w.wd_ed_pt(2)} marks=${w.wd_ed_marks()}` : "");
+    hud.textContent = menuMode ? "" : `frame ${SIM} x=${b[3].toFixed(0)}`;
     window.__done = true;
     return;
   }
@@ -1171,19 +1077,7 @@ async function main() {
     if (clicks.length && ++tick % 6 === 0 && clickIdx < clicks.length) { const x = clicks[clickIdx++], y = clicks[clickIdx++]; w.wd_ui_pointer(0, x, y); w.wd_ui_pointer(2, x, y); }
     const dt = Math.min(100, Math.max(0, now - last)); last = now; { const ep = readSettings().enableParticles; window.enableParticles = ep !== false && ep !== 0 && ep !== "0"; }
     w.wd_ui_step(dt);
-    if (window.WD_EDITOR_ON) {
-      edPtStep(); w.wd_ed_frame(dt, edKeys());
-      { const v = w.wd_ed_frames_ver(); if (v !== edFramesVer) { edFramesVer = v; loadFrameTable(); } }
-      if (window.__edArtDirty) { // the background or ground picked in the level settings: the images follow
-        window.__edArtDirty = false;
-        const inf = JSON.parse(text(w.wd_render_info()));
-        const gi = String((parseInt(inf.ground || "00", 10) || 0) + 1).padStart(2, "0");
-        Promise.all([loadImage(`../ref/assets/game-bg/game_bg_${inf.background || "01"}_001-hd.png`).catch(() => null), loadImage(`../ref/assets/game-ground/groundSquare_${gi}_001.png`).catch(() => null), loadImage(`../ref/assets/game-ground/groundSquare_${gi}_2_001.png`).catch(() => null)]).then(([b, g1, g2]) => {
-          bgImg = b; groundImg = g1; ground2Img = g2; standalone["groundSquare_main"] = g1; standalone["groundSquare_second"] = g2;
-          w.wd_render_setup(g1 ? g1.width : 1012, g2 ? 1 : 0, b ? b.height : 0);
-        });
-      }
-    } else if (!paused) {
+    if (!paused) {
       // frame stepper: the game only moves when the step key was pressed, one physics frame (1/240 s) per press; no music meanwhile
       if (readSettings().frameStepper && !menuMode && !sliding && !won) {
         if (source) { stopSong(); stepMuted = true; }
@@ -1195,13 +1089,13 @@ async function main() {
         step(dt, true);
       }
     }
-    if (paused || window.WD_EDITOR_ON) simDt = paused ? 0 : dt;
+    if (paused) simDt = 0;
     lp("step");
     pvStep(paused ? 0 : simDt / 1000);
     lp("pvStep");
     if (!won && endfx.active) endfx.reset();
     if (!paused) endfx.update(dt);
-    endfx.portalUpdate(paused ? 0 : simDt, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !window.WD_EDITOR_ON && !readSettings().enableLDM);
+    endfx.portalUpdate(paused ? 0 : simDt, w.wd_game_scene(5), w.wd_game_scene(4), iconColor("iconMainColor", "04FF00"), !menuMode && !readSettings().enableLDM);
     if (PROF) { P.meter = w.wd_audio_dbg(0); P.pulse = w.wd_audio_dbg(1); P.nAS = w.wd_audio_dbg(2); P.sc = w.wd_audio_dbg(3); P.ap = w.wd_audio_dbg(8); P.nAnim = w.wd_audio_dbg(9); P.nSaw = w.wd_audio_dbg(10); P.nSpr = w.wd_audio_dbg(11); P.ac = ac ? ac.state : "none"; P.song = !!songBuf; }
     lp("fx");
     const buf = render(); camXUi = buf[0]; camYUi = buf[1];
@@ -1239,7 +1133,7 @@ async function main() {
     lp("misc");
     endfx.drawFront();
     drawHud();
-    if (!window.__hideUI || menuMode || window.WD_EDITOR_ON) drawUi(); // toggleUI hides the HUD in a level
+    if (!window.__hideUI || menuMode) drawUi(); // toggleUI hides the HUD in a level
     lp("ui");
     if (PROF && params.get("prof") === "2" && !ctx.isGL) { ctx.getImageData(0, 0, 1, 1); lp("flush"); } // forces the queued drawing to finish, so its cost shows up
     if (loadingLevel && !window.__onlineActive && fontOf[2]) drawBitmapText(fontOf[2], "Downloading Level Assets...", 20, W / 2, H / 2, 1, 0.5, 0.5, 0xffffff);
