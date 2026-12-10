@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=45ac68d";
-import { createEndFx } from "./endfx.js?v=45ac68d";
-import { createGL } from "./glr.js?v=45ac68d";
-import { createGLCtx } from "./glctx.js?v=45ac68d";
-import { showLoading } from "./loading.js?v=45ac68d";
+import { AudioFx } from "./audio_fx.js?v=4450942";
+import { createEndFx } from "./endfx.js?v=4450942";
+import { createGL } from "./glr.js?v=4450942";
+import { createGLCtx } from "./glctx.js?v=4450942";
+import { showLoading } from "./loading.js?v=4450942";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -114,7 +114,7 @@ async function main() {
   window.__WD.loadLevelText = (...a) => loadLevelText(...a); // test hook
   const loadLevelText = async (id, levelText) => {
     LEVEL_ID = id; window.__levelText = levelText; if (window.__levelNext) { window.__levelName = window.__levelNext.name; window.__levelSongId = window.__levelNext.song; window.__levelNext = null; } else { window.__levelName = ""; window.__levelSongId = 0; }
-    { let ldm = 0, gdl = 0; try { const st = JSON.parse(localStorage.getItem("gd_settings") || "{}"); ldm = st.enableLDM ? 1 : 0; gdl = st.gdLowDetail ? 1 : 0; } catch (e) {} w.wd_set_ldm(ldm); if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(gdl); try { const gv = JSON.parse(localStorage.getItem("gd_settings") || "{}").gdVisuals ? 1 : 0; if (w.wd_set_gd_vis) w.wd_set_gd_vis(gv); if (GL && GL.setGdAdditive) GL.setGdAdditive(gv); } catch (e) {} } // Low Detail Mode (and GD Low Detail) count from the moment the level is built
+    { let st = {}; try { st = JSON.parse(localStorage.getItem("gd_settings") || "{}") || {}; } catch (e) {} w.wd_set_ldm(st.enableLDM ? 1 : 0); if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(st.gdLowDetail ? 1 : 0); const gv = st.gdVisuals ? 1 : 0; if (w.wd_set_gd_vis) w.wd_set_gd_vis(gv); if (GL && GL.setGdAdditive) GL.setGdAdditive(gv); if (w.wd_set_gd_physics) w.wd_set_gd_physics(st.gdPhysics ? 1 : 0); }
     w.wd_set_official(/^\d{5,}$/.test(id) ? 0 : 1);
     w.wd_visual_seed((Math.random() * 4294967295) >>> 0);
     {
@@ -635,7 +635,7 @@ async function main() {
     if (fromEnd) { afx.stopMusic(); fadeTo(1, 400).then(() => { back(); return fadeTo(0, 400); }); } else back();
   };
   const doResume = () => { if (!paused) return; paused = false; w.wd_ui_pause(0, 0, 0, 0, 0); if (ac) ac.resume(); };
-  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3, frameCounter: 0, frameStepper: 0, hd1080: 0 };
+  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, gdPhysics: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3, frameCounter: 0, frameStepper: 0, hd1080: 0 };
   let settingsRaw = null, settingsVal = {};
   // number options keep the ranges of their boxes (a stored 0, 1e300 or text would otherwise break the Options page and the sim)
   const NUM_RANGES = { speedHack: [0.1, 10, 1], respawnDelay: [0, 10, 1], cullDistance: [0, 3, 0] };
@@ -657,6 +657,7 @@ async function main() {
     w.wd_set_ldm(saved.enableLDM ? 1 : 0);
     if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(saved.gdLowDetail ? 1 : 0);
     if (w.wd_set_gd_vis) w.wd_set_gd_vis(saved.gdVisuals ? 1 : 0);
+    if (w.wd_set_gd_physics) w.wd_set_gd_physics(saved.gdPhysics ? 1 : 0);
     if (w.wd_set_guides) w.wd_set_guides(saved.enablePortalGuide ? 1 : 0, saved.enableOrbGuide ? 1 : 0);
     w.wd_game_set_hitbox_opts(saved.showHitboxes ? 1 : 0, saved.hitboxTrail ? 1 : 0, saved.hitboxesOnDeath ? 1 : 0);
     w.wd_ui_apply_hud();
@@ -732,7 +733,7 @@ async function main() {
   };
   // ---- Frame Windows + Hitbox trail -> GD (web/bottools.js): loaded only when the Frame Windows button is first pressed ----
   let BT = null, btLoading = null;
-  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=45ac68d").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=4450942").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
   E['Pop("Macro", 7)'] = () => {
     if (!MB.json) { alert("Load, create or record a macro first."); return; }
     if (mbState() === 1) { alert("Stop recording first."); return; }
