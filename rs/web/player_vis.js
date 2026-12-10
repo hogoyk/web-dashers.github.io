@@ -878,6 +878,7 @@
         const evs = o.events || [];
         if (this._gdvT === undefined || --this._gdvT <= 0) { this._gdvT = 30; try { this.gdVis = !!JSON.parse(localStorage.getItem("gd_settings") || "{}").gdVisuals; } catch (e) { this.gdVis = false; } }
         if (!o.paused && !o.menu) this.gdOrbStep(dtMsOf(dt) / 1000); else if (o.menu && this.gdOrbs) this.gdOrbs.clear();
+        this.objFxStep(o.paused ? 0 : dtMsOf(dt), o);
         for (const v of players) {
           const base = new Float64Array(w.memory.buffer, w.wd_pv_state(v.index), 27);
           v.prev.set(v.s); v.s.set(base);
@@ -982,6 +983,12 @@
               const gc = ({ 36: 0xffc800, 141: 0xff00ff, 84: 0x00ffff, 1022: 0x00ff00, 1704: 0x00ff00, 1751: 0xff00ff, 1333: 0xff6400, 3004: 0xff32ff, 3027: 0xffc800, 1330: env.w.wd_channel_hex ? env.w.wd_channel_hex(1007) : 0 })[id];
               v.fx.push({ type: "gdburst", x, y: T - y, color: gc === undefined ? 0xffc800 : gc, r0: id === 1333 ? 84 : 70, t: 0, dur: 350 });
             } else v.fx.push({ type: "ring", x, y: T - y, color, max: isPad ? 82 : 68, t: 0, dur: 300 });
+          } else if (kind === "shine") { // `_playPortalShine`: additive front (top layer) and back frames, alpha 0 -> 1 in 50 ms then -> 0 in 400 ms
+            const [x, y, rot, k, flip] = a;
+            const frames = k >= 11 ? [[`boost_0${k - 10}_shine_001.png`, true]] : [[`portalshine_0${k}_front_001.png`, true], [`portalshine_0${k}_back_001.png`, false]];
+            for (const [name, top] of frames) v.fx.push({ type: "shine", name, top, x, y: T - y, rot: (rot || 0) * Math.PI / 180, flip: !!flip, t: 0, dur: 450 });
+          } else if (kind === "pcirc" && !cfg.ldm && !o.menu) { // `spawnPortalCircle` (mirror portals): radius 100 -> 10, alpha up then down, 300 ms
+            v.fx.push({ type: "pcirc", x: a[0], y: T - a[1], color: a[2], t: 0, dur: 300 });
           } else if (kind === "tp") {
             v.streak.breakNext = true;
             if (cfg.ldm || o.menu) continue;
@@ -992,6 +999,57 @@
             v.fx.push({ type: "tpdash", x: wx, y: (oldY + newY) * 0.5, up: newY < oldY, len: Math.abs(newY - oldY), color: tint, t: 0, dur: 500 });
           }
         }
+      },
+      // pad and portal particles (level.js `_spawnObject`: the pad emitters and the `portalParticle` emitters, culled like `_cullEmitters`)
+      objFxStep(dtMs, o) {
+        const F = this.objFx || (this.objFx = { pads: new Map(), portals: [] });
+        if (o.portalEm != null) { F.portals = o.portalEm ? o.portalEm.split("|").map((r) => { const [x, y, rot, color] = r.split(",").map(Number); return { x, y, rot: rot * Math.PI / 180, color, parts: [], acc: 0 }; }) : []; F.pads.clear(); }
+        const off = cfg.ldm || window.enableParticles === false;
+        const s = dtMs / 1000;
+        const age = (list) => { for (let i = list.length - 1; i >= 0; i--) { const q = list[i]; q.age += dtMs; if (q.age >= q.life) { list.splice(i, 1); continue; } q.vx += (q.gx || 0) * s; q.vy += (q.gy || 0) * s; q.x += q.vx * s; q.y += q.vy * s; } };
+        // pads: square.png, 250-450 ms, 180-220 px/s inside the pad's angle, gravity 500 back, every 24 ms, scale 0.5 -> 0, alpha 0.85 -> 0
+        const seen = new Set();
+        for (const r of (o.padEm ? o.padEm.split("|") : [])) {
+          const [k, x, y, rot, tint, pw] = r.split(",").map(Number);
+          seen.add(k);
+          let e = F.pads.get(k); if (!e) F.pads.set(k, e = { parts: [], acc: 0 });
+          e.x = x; e.y = y; e.tint = tint;
+          let a0 = 255, a1 = 285, gx = 0, gy = -500, side = false;
+          if (rot === 180) { a0 = 60; a1 = 120; gy = 500; } else if (rot === 90) { a0 = -30; a1 = 30; gx = 500; gy = 0; side = true; } else if (rot === 270) { a0 = 150; a1 = 210; gx = -500; gy = 0; side = true; }
+          if (dtMs > 0 && !off) {
+            e.acc += dtMs;
+            while (e.acc >= 24) {
+              e.acc -= 24;
+              const a = rnd(a0, a1) * Math.PI / 180, sp = rnd(180, 220), d = rnd(-pw / 2, pw / 2);
+              e.parts.push({ x: x + (side ? 0 : d), y: y + (side ? d : 0), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, gx, gy, age: 0, life: rnd(250, 450) });
+            }
+          }
+          age(e.parts);
+        }
+        for (const k of F.pads.keys()) if (!seen.has(k)) F.pads.delete(k);
+        // portals: points on the back half circle 40-120 px out (turned with the portal), flying in to 20 px from the centre over their life
+        const minX = (o.camX || 0) - 400, maxX = (o.camX || 0) + W + 400;
+        for (const e of F.portals) {
+          e.on = e.x >= minX && e.x <= maxX;
+          if (!e.on) { e.parts.length = 0; e.acc = 0; continue; }
+          if (dtMs > 0 && !off) {
+            e.acc += dtMs;
+            while (e.acc >= 20) {
+              e.acc -= 20;
+              const a = rnd(85, 275) * Math.PI / 180, dist = 40 + Math.random() * 80;
+              const rx = Math.cos(a) * dist, ry = Math.sin(a) * dist, c = Math.cos(e.rot), sn = Math.sin(e.rot);
+              const px = rx * c - ry * sn, py = rx * sn + ry * c, len = Math.hypot(px, py) || 1, life = rnd(200, 1000), v = (len - 20) / (life / 1000);
+              e.parts.push({ x: e.x + px, y: e.y + py, vx: -px / len * v, vy: -py / len * v, age: 0, life });
+            }
+          }
+          age(e.parts);
+        }
+      },
+      objFxDraw(ox, oy, top) {
+        const F = this.objFx; if (!F) return;
+        const mx = (sx) => (this.mirrorP ? sx + (W - 2 * sx) * this.mirrorP : sx);
+        if (!top) for (const e of F.pads.values()) for (const q of e.parts) { const t = q.age / q.life; drawSquare("square.png", mx(q.x + ox), q.y + oy, 0.5 * (1 - t), 0.85 * (1 - t), e.tint, true); }
+        else for (const e of F.portals) if (e.on) for (const q of e.parts) { const t = q.age / q.life; drawSquare("square.png", mx(q.x + ox), q.y + oy, lerp(0.75, 0.125, t), 0.5 * (1 - t), e.color, true); }
       },
       // GD Visuals orbs: the idle swirl (ringEffect.plist: radius mode, 20 -> 0, 360 deg/s, 0.3 +- 0.1 s, size 4 +- 2 -> 0, 100/s) and
       // the white outline when a player first touches an orb (5 -> 55 over 0.25 s), in WD px (GD units x 2)
@@ -1031,6 +1089,7 @@
       },
       // world-space layer: trails, particles and the player icons
       drawWorld(ox, oy, o) {
+        this.objFxDraw(ox, oy, false);
         this.gdOrbDraw(ox, oy);
         for (const v of players) {
           if (v.index === 1 && players[0].s[25] === 0) continue;
@@ -1050,6 +1109,7 @@
       },
       // after the top layer: landing dust, effect circles
       drawTop(ox, oy, o) {
+        this.objFxDraw(ox, oy, true);
         for (const v of players) {
           if (v.index === 1 && players[0].s[25] === 0) { /* the second player is not shown */ } else { const t0 = performance.now(); waveDraw(v, ox, oy); const P = window.__prof; if (P) { P.wvT = (P.wvT || 0) * 0.95 + (performance.now() - t0) * 0.05; P.wvN = v.wave.pts.length; } } // the wave trail lives in the level's top container now
           const dsq = (n, x, y, s, a, t, add) => drawSquare(n, x, y, s, a, t, add);
@@ -1080,6 +1140,16 @@
           } else if (f.type === "tpdash" && !top) {
             const idx = Math.min(8, Math.max(1, Math.floor(t * 8) + 1)), fr = getFrame(`spiderDash_${String(idx).padStart(3, "0")}.png`);
             if (fr) drawFrame({ img: fr.img, d: fr.d }, f.x + ox, f.y + oy, (f.up ? 90 : -90) * Math.PI / 180, Math.max(0.12, f.len / 400), 0.8, Math.max(0, 1 - t), f.color, 1, 0);
+          } else if (f.type === "shine" && f.top === !!top) {
+            const fr = getFrame(f.name);
+            if (fr) {
+              const al = f.t < 50 ? f.t / 50 : 1 - (f.t - 50) / 400, sxp = f.x + ox, mxp = this.mirrorP ? sxp + (W - 2 * sxp) * this.mirrorP : sxp;
+              drawFrame({ img: fr.img, d: fr.d }, mxp, f.y + oy, f.rot, f.flip ? -1 : 1, 1, Math.max(0, al), 0xffffff, 1, 0);
+            }
+          } else if (f.type === "pcirc" && top) {
+            const sxp = f.x + ox, mxp = this.mirrorP ? sxp + (W - 2 * sxp) * this.mirrorP : sxp;
+            ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = Math.max(0, Math.min(1, t < 0.5 ? t * 2 : (1 - t) * 2)); ctx.fillStyle = "#" + (f.color & 0xffffff).toString(16).padStart(6, "0");
+            ctx.beginPath(); ctx.arc(mxp, f.y + oy, 100 + (10 - 100) * t, 0, TAU); ctx.fill(); ctx.restore();
           } else if (f.type === "grav" && top && o) {
             const sh = 640, startY = f.up ? sh + 95 : -95, targetY = f.up ? -95 : sh + 95, e = 1 - (1 - t) * (1 - t), cy = lerp(startY, targetY, e), al = 1 - e;
             const fr = getFrame("gravityLine_001.png") || null;

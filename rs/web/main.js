@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=b2ab6f5";
-import { createEndFx } from "./endfx.js?v=b2ab6f5";
-import { createGL } from "./glr.js?v=b2ab6f5";
-import { createGLCtx } from "./glctx.js?v=b2ab6f5";
-import { showLoading } from "./loading.js?v=b2ab6f5";
+import { AudioFx } from "./audio_fx.js?v=29a40bc";
+import { createEndFx } from "./endfx.js?v=29a40bc";
+import { createGL } from "./glr.js?v=29a40bc";
+import { createGLCtx } from "./glctx.js?v=29a40bc";
+import { showLoading } from "./loading.js?v=29a40bc";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -344,7 +344,7 @@ async function main() {
     const camX = w.wd_game_scene(0), camY = w.wd_game_scene(1);
     const n = w.wd_pv_events();
     pv.players[0].hidden = pv.players[1].hidden = pvHidden;
-    pv.frame(dt, { ox: -camX, oy: camY, camX, camY, menu: menuMode || !!w.wd_ui_menu_active(), paused, won: won || !!window.__pvForceWon, restart: pvRestart, mirrorP: w.wd_mirror_progress(), endX: w.wd_game_scene(5), endY: w.wd_game_scene(4), screenW: W, events: n ? text(n).split("|") : [] });
+    pv.frame(dt, { ox: -camX, oy: camY, camX, camY, menu: menuMode || !!w.wd_ui_menu_active(), paused, won: won || !!window.__pvForceWon, restart: pvRestart, mirrorP: w.wd_mirror_progress(), endX: w.wd_game_scene(5), endY: w.wd_game_scene(4), screenW: W, events: n ? text(n).split("|") : [], padEm: w.wd_pad_emitters ? text(w.wd_pad_emitters()) : "", portalEm: pvRestart && w.wd_portal_emitters ? text(w.wd_portal_emitters()) : null });
     pvRestart = false;
   };
   // text objects: a frame named `@text` / `<size>|<text>` is drawn with the bitmap font (origin at the centre)
@@ -732,7 +732,7 @@ async function main() {
   };
   // ---- Frame Windows + Hitbox trail -> GD (web/bottools.js): loaded only when the Frame Windows button is first pressed ----
   let BT = null, btLoading = null;
-  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=b2ab6f5").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=29a40bc").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
   E['Pop("Macro", 7)'] = () => {
     if (!MB.json) { alert("Load, create or record a macro first."); return; }
     if (mbState() === 1) { alert("Stop recording first."); return; }
