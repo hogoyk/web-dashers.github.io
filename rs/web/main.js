@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=38ac07e";
-import { createEndFx } from "./endfx.js?v=38ac07e";
-import { createGL } from "./glr.js?v=38ac07e";
-import { createGLCtx } from "./glctx.js?v=38ac07e";
-import { showLoading } from "./loading.js?v=38ac07e";
+import { AudioFx } from "./audio_fx.js?v=65707d3";
+import { createEndFx } from "./endfx.js?v=65707d3";
+import { createGL } from "./glr.js?v=65707d3";
+import { createGLCtx } from "./glctx.js?v=65707d3";
+import { showLoading } from "./loading.js?v=65707d3";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -27,7 +27,8 @@ const RES = (() => {
 })();
 if (RES < 1) { gcanvas.width = Math.round(1138 * RES); gcanvas.height = Math.round(640 * RES); }
 // MSAA is off unless `?aa=1`: on a weak GPU it is the biggest avoidable cost (every pixel is shaded and stored per sample, then resolved)
-try { if (params.get("gl") !== "0") GL = createGL(gcanvas, { aa: params.get("aa") === "1", w: 1138, h: 640 }); } catch (e) { console.warn("WebGL unavailable, drawing everything with canvas 2D", e); }
+// Options > Performance "Low Latency": a desynchronized (front-buffer) context, chosen at creation, so it applies on the next load
+try { if (params.get("gl") !== "0") GL = createGL(gcanvas, { aa: params.get("aa") === "1", w: 1138, h: 640, desync: (() => { try { return !!JSON.parse(localStorage.getItem("gd_settings") || "{}").lowLatency; } catch (e) { return false; } })() }); } catch (e) { console.warn("WebGL unavailable, drawing everything with canvas 2D", e); }
 const hud = document.getElementById("hud");
 const W = 1138, H = 640;
 const GX = GL && new URLSearchParams(location.search).get("onecanvas") !== "0" ? createGLCtx(GL, W, H) : null; // test hook: onecanvas=0 keeps the 2D canvas on top
@@ -640,7 +641,7 @@ async function main() {
     if (fromEnd) { afx.stopMusic(); fadeTo(1, 400).then(() => { back(); return fadeTo(0, 400); }); } else back();
   };
   const doResume = () => { if (!paused) return; paused = false; if (w.wd_game_resume) w.wd_game_resume(); w.wd_ui_pause(0, 0, 0, 0, 0); if (ac) ac.resume(); };
-  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, gdPhysics: 0, gdClickBetween: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3, frameCounter: 0, frameStepper: 0, hd1080: 0 };
+  const OPT_DEFAULTS = { noclip: 0, showPercentage: 1, percentDecimals: 0, showHitboxes: 0, progressBar: 0, hitboxTrail: 0, showFPS: 0, hidePauseBtn: 0, hidePracticeUI: 0, solidWaveTrail: 0, noclipAccuracy: 0, hitboxesOnDeath: 0, createObjectIds: 0, showObjectIds: 0, showCPS: 0, speedHack: 1, respawnDelay: 1, macroBot: 0, practiceMusicSync: 0, enableLDM: 0, gdLowDetail: 0, gdVisuals: 0, gdPhysics: 0, gdClickBetween: 0, showGlow: 1, enablePortalGuide: 1, enableOrbGuide: 0, enableMiniIcon: 0, enableParticles: 1, cullDistance: 3, frameCounter: 0, frameStepper: 0, hd1080: 0, lowLatency: 0 };
   let settingsRaw = null, settingsVal = {};
   // number options keep the ranges of their boxes (a stored 0, 1e300 or text would otherwise break the Options page and the sim)
   const NUM_RANGES = { speedHack: [0.1, 10, 1], respawnDelay: [0, 10, 1], cullDistance: [0, 3, 0] };
@@ -741,7 +742,7 @@ async function main() {
   };
   // ---- Frame Windows + Hitbox trail -> GD (web/bottools.js): loaded only when the Frame Windows button is first pressed ----
   let BT = null, btLoading = null;
-  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=38ac07e").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=65707d3").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
   let modsLoading;
   addEventListener("keydown", (e) => {
     const mods = window.__mods;
@@ -754,7 +755,7 @@ async function main() {
         e.target?.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    modsLoading ||= import("./modmenu.js?v=38ac07e").then(({ install }) => {
+    modsLoading ||= import("./modmenu.js?v=65707d3").then(({ install }) => {
       window.__mods = install({
         w, readSettings, applyOptions, defaults: OPT_DEFAULTS,
         playing: () => !menuMode && !paused && !won && !sliding && !wasDead,

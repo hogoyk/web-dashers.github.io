@@ -4,7 +4,7 @@
 // whose pieces may overlap (the stencil buffer makes every pixel of a path count once, like Canvas 2D's non-zero fill), and a
 // rectangular clip (scissor).
 export function createGL(canvas, opts = {}) {
-  const gl = canvas.getContext("webgl", { alpha: false, antialias: opts.aa !== false, stencil: true, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: "high-performance" });
+  const gl = canvas.getContext("webgl", { alpha: false, antialias: opts.aa !== false, stencil: true, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: "high-performance", desynchronized: !!opts.desync });
   if (!gl) return null;
   const compile = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   const prog = gl.createProgram();
@@ -114,6 +114,37 @@ export function createGL(canvas, opts = {}) {
   const tintRGB = (tint) => { const tn = tint >= 0 && tint !== 0xffffff; return [tn ? ((tint >> 16) & 255) / 255 : 1, tn ? ((tint >> 8) & 255) / 255 : 1, tn ? (tint & 255) / 255 : 1]; };
   const clamp01 = (a) => Math.max(0, Math.min(1, a));
 
+  // ---- Low Latency (desynchronized context): the screen may show the canvas while a frame is still being drawn, so the frame is
+  // drawn off screen (colour texture + stencil) and copied to the canvas in one quad at `end`; without it nothing changes ----
+  let fbo = null, fboTex = null, fboRb = null, fboW = 0, fboH = 0, offscreen = !!opts.desync;
+  const bindTarget = () => {
+    if (!offscreen) return;
+    if (!fbo) { fbo = gl.createFramebuffer(); fboTex = { tex: gl.createTexture(), w: 1, h: 1 }; fboRb = gl.createRenderbuffer(); }
+    if (fboW !== canvas.width || fboH !== canvas.height) {
+      fboW = canvas.width; fboH = canvas.height;
+      gl.bindTexture(gl.TEXTURE_2D, fboTex.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, fboW, fboH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, fboRb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_STENCIL, fboW, fboH);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex.tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, fboRb);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { offscreen = false; gl.bindFramebuffer(gl.FRAMEBUFFER, null); return; }
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  };
+  const present = () => { // the off-screen frame onto the canvas: one opaque quad (the texture's rows are bottom-up)
+    if (!offscreen || !fbo) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.uniform2f(uOff, 0, 0);
+    let k = 0;
+    for (const [px, py, u, v] of [[0, 0, 0, 1], [W, 0, 1, 1], [W, H, 1, 0], [0, H, 0, 0]]) { P[k++] = px; P[k++] = py; P[k++] = u; P[k++] = v; }
+    curTex = null; curBlend = -1; setState(fboTex, 0, 6); push(P, 1, 1, 1, 1);
+    gl.disable(gl.BLEND); flush(); gl.enable(gl.BLEND);
+  };
+
   // ---- clip (scissor) and stencil fills ----
   let scissor = null; // [x, y, w, h] in canvas pixels, or null
   const applyScissor = () => {
@@ -130,11 +161,12 @@ export function createGL(canvas, opts = {}) {
       offX = shakeX || 0; offY = shakeY || 0; n = 0; runStart = 0; runs.length = 0; curTex = null; curBlend = -1; scissor = null;
       frameNo++; if (frameNo % 300 === 0) evictCanvases();
       gl.disable(gl.SCISSOR_TEST);
+      bindTarget();
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(uSize, W, H); gl.uniform2f(uOff, offX, offY);
       gl.clearColor(0, 0, 0, 1); gl.clearStencil(0); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     },
-    end() { flush(); gl.disable(gl.SCISSOR_TEST); },
+    end() { flush(); gl.disable(gl.SCISSOR_TEST); present(); },
     flush,
     texFor,
     /** `drawFrame` of main.js: a frame of an atlas (`fr = { img, d }`) with the same arguments; `m` = an extra affine transform */
