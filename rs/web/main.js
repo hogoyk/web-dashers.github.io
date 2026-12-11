@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=69b6bb8";
-import { createEndFx } from "./endfx.js?v=69b6bb8";
-import { createGL } from "./glr.js?v=69b6bb8";
-import { createGLCtx } from "./glctx.js?v=69b6bb8";
-import { showLoading } from "./loading.js?v=69b6bb8";
+import { AudioFx } from "./audio_fx.js?v=38ac07e";
+import { createEndFx } from "./endfx.js?v=38ac07e";
+import { createGL } from "./glr.js?v=38ac07e";
+import { createGLCtx } from "./glctx.js?v=38ac07e";
+import { showLoading } from "./loading.js?v=38ac07e";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -563,9 +563,37 @@ async function main() {
   // the frame's steps take them by time; nothing while paused (the pause lets go of the jump)
   let gdHeld = false;
   const gdInput = (on, e) => { if (on === gdHeld || paused || !w.wd_game_input || !readSettings().gdPhysics) return; gdHeld = on; w.wd_game_input(on ? 1 : 0, e.timeStamp > 0 ? e.timeStamp : performance.now()); };
-  const down = (e) => { if (e.type === "keydown" && !isJumpKey(e.code)) return; if (!menuMode && !paused && !sliding && !held) { bump("gd_totalJumps"); bumpLevel("Jumps"); } held = true; gdInput(true, e); if (!window.__mods || !e.target?.closest?.(".wd-mods input:not([type=checkbox])")) e.preventDefault(); if (!ac) ensureAudio().then(() => startMusic(musicNow())); };
-  const up = (e) => { if (e.type === "keyup" && !isJumpKey(e.code)) return; held = false; gdInput(false, e); };
+  // the jump is held while any jump key or pointer (mouse button, finger, touchpad click) is down: letting go of one of two
+  // keys or fingers keeps it held, and a lost window focus, a hidden tab or a cancelled touch lets go of everything
+  const keysDown = new Set(), ptrsDown = new Set();
+  // GD Physics off: each edge goes to the game with its event time, so it lands in the 240 Hz step it happened in and a
+  // tap shorter than a frame (touchpad tap-to-click) still jumps (`wd_game_wd_input`; GD Physics has its own queue)
+  const wdInput = (on, e) => { if (paused || menuMode || sliding || won || !w.wd_game_wd_input || readSettings().gdPhysics) return; w.wd_game_wd_input(on ? 1 : 0, e && e.timeStamp > 0 ? e.timeStamp : performance.now()); };
+  const setHeld = (e) => {
+    const on = keysDown.size + ptrsDown.size > 0;
+    if (on === held) return;
+    if (on && !menuMode && !paused && !sliding) { bump("gd_totalJumps"); bumpLevel("Jumps"); }
+    held = on; gdInput(on, e || { timeStamp: performance.now() }); wdInput(on, e);
+    if (on && !ac) ensureAudio().then(() => startMusic(musicNow()));
+  };
+  const down = (e) => {
+    if (e.type === "keydown") { if (!isJumpKey(e.code)) return; if (e.repeat) { e.preventDefault(); return; } keysDown.add(e.code); }
+    else { ptrsDown.add(e.pointerId); try { e.target.setPointerCapture(e.pointerId); } catch (err) {} }
+    setHeld(e);
+    if (!window.__mods || !e.target?.closest?.(".wd-mods input:not([type=checkbox])")) e.preventDefault();
+  };
+  const up = (e) => {
+    if (e.type === "keyup") { if (!isJumpKey(e.code)) return; keysDown.delete(e.code); }
+    else ptrsDown.delete(e.pointerId);
+    setHeld(e);
+  };
+  const releaseAll = () => { keysDown.clear(); ptrsDown.clear(); setHeld(null); };
   addEventListener("keydown", down); addEventListener("keyup", up);
+  addEventListener("pointercancel", up);
+  addEventListener("blur", releaseAll);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAll(); });
+  // touch screens: no scrolling, zooming, long-press menu or text selection on the game
+  for (const el of [canvas, gcanvas]) { el.style.touchAction = "none"; el.style.userSelect = el.style.webkitUserSelect = "none"; el.style.webkitTapHighlightColor = "transparent"; el.addEventListener("contextmenu", (e) => e.preventDefault()); }
   const toGame = (e) => { const r = (canvas.style.display === "none" ? gcanvas : canvas).getBoundingClientRect(); const sc = Math.min(r.width / W, r.height / H); const ox = r.left + (r.width - W * sc) / 2, oy = r.top + (r.height - H * sc) / 2; return [(e.clientX - ox) / sc, (e.clientY - oy) / sc]; };
   for (const el of [canvas, gcanvas]) el.addEventListener("wheel", (e) => { const [x, y] = toGame(e); w.wd_ui_wheel(x, y, e.deltaY); e.preventDefault(); }, { passive: false });
   for (const el of [canvas, gcanvas]) el.addEventListener("pointerdown", (e) => { if (loadingLevel) return; const [x, y] = toGame(e); w.wd_ui_pointer(0, x, y); if (!w.wd_ui_menu_active()) down(e); });
@@ -713,7 +741,7 @@ async function main() {
   };
   // ---- Frame Windows + Hitbox trail -> GD (web/bottools.js): loaded only when the Frame Windows button is first pressed ----
   let BT = null, btLoading = null;
-  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=69b6bb8").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=38ac07e").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
   let modsLoading;
   addEventListener("keydown", (e) => {
     const mods = window.__mods;
@@ -726,7 +754,7 @@ async function main() {
         e.target?.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    modsLoading ||= import("./modmenu.js?v=69b6bb8").then(({ install }) => {
+    modsLoading ||= import("./modmenu.js?v=38ac07e").then(({ install }) => {
       window.__mods = install({
         w, readSettings, applyOptions, defaults: OPT_DEFAULTS,
         playing: () => !menuMode && !paused && !won && !sliding && !wasDead,
@@ -992,9 +1020,11 @@ async function main() {
 
   // no audio yet: a steady beat stands in for the music's level so the audio-reactive sprites move
   const beat = (ms) => 0.45 + 0.35 * Math.abs(Math.sin(ms / 1000 * Math.PI * 2));
+  let wdFrameEnd = null;
   const step = (dtMs, timed) => {
     w.wd_trig_time(performance.now());
     if (timed && w.wd_game_input_frame && readSettings().gdPhysics) w.wd_game_input_frame(performance.now()); // GD Physics: this frame takes the queued jumps by time
+    if (timed && w.wd_game_wd_frame && !readSettings().gdPhysics) { const now = performance.now(); w.wd_game_wd_frame(wdFrameEnd ?? now - dtMs, now); wdFrameEnd = now; } else wdFrameEnd = null; // the span this update covers
     if (analyser) { w.wd_audio_live(1); analyser.getFloatTimeDomainData(peakBuf); let pk = 0; for (let k = 0; k < peakBuf.length; k++) { const v = Math.abs(peakBuf[k]); if (v > pk) pk = v; } w.wd_set_audio_peak(pk, afx.userMusic() * 0.8); } // audio.js `_effectiveVolume()`
     else w.wd_set_audio_meter(0.1); // no sound yet: the meter rests at 0.1, objects do not pulse
     const r = w.wd_game_update(dtMs, held ? 1 : 0);

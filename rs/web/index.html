@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Web Dashers (Rust)</title>
 <!-- the big downloads start while the page is still being read (main.js asks for the same addresses; deploy sets every ?v= to the build) -->
-<link rel="preload" href="wd_core.wasm?v=69b6bb8" as="fetch" crossorigin>
-<link rel="modulepreload" href="audio_fx.js?v=69b6bb8">
-<link rel="modulepreload" href="endfx.js?v=69b6bb8">
-<link rel="modulepreload" href="glr.js?v=69b6bb8">
-<link rel="modulepreload" href="glctx.js?v=69b6bb8">
-<link rel="modulepreload" href="loading.js?v=69b6bb8">
+<link rel="preload" href="wd_core.wasm?v=38ac07e" as="fetch" crossorigin>
+<link rel="modulepreload" href="audio_fx.js?v=38ac07e">
+<link rel="modulepreload" href="endfx.js?v=38ac07e">
+<link rel="modulepreload" href="glr.js?v=38ac07e">
+<link rel="modulepreload" href="glctx.js?v=38ac07e">
+<link rel="modulepreload" href="loading.js?v=38ac07e">
 <link rel="preload" href="../ref/assets/sheets/GJ_GameSheet03.webp" as="image">
 <link rel="preload" href="../ref/assets/sheets/FireSheet_01-hd.webp" as="image">
 <link rel="preload" href="../ref/assets/sheets/GJ_GameSheetIcons.webp" as="image">
@@ -30,7 +30,7 @@
 <div id="hud"></div>
 <script>
 window.WD_ASSETS = []; window.WD_EVENTS = {}; window.WD_TICK = [];
-window.WD_WASM = "wd_core.wasm?v=69b6bb8";
+window.WD_WASM = "wd_core.wasm?v=38ac07e";
 // sheets that have a lossless WebP copy (the same pixels in about half the bytes): these load the .webp. (Not the colour picker's: the
 // editor reads its pixels back from a 2D canvas, where the browser rounds half-transparent pixels of the two formats differently.)
 // ?png loads the PNGs (to compare)
@@ -38,7 +38,7 @@ window.WD_WEBP_SHEETS = /[?&]png\b/.test(location.search) ? [] : ["GJ_GameSheet"
 // the offline cache (sw.js): off on a local server unless ?sw is given, and ?nosw turns it off anywhere
 if ("serviceWorker" in navigator && !/[?&]nosw\b/.test(location.search) && (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /[?&]sw\b/.test(location.search))) {
   addEventListener("load", () => {
-    navigator.serviceWorker.register("sw.js?v=69b6bb8").then(() => navigator.serviceWorker.ready).then((reg) => {
+    navigator.serviceWorker.register("sw.js?v=38ac07e").then(() => navigator.serviceWorker.ready).then((reg) => {
       // the files this visit already downloaded go into the cache too (the worker only sees requests from the next visit on)
       const warm = () => reg.active && reg.active.postMessage({ type: "warm", urls: performance.getEntriesByType("resource").map((e) => e.name) });
       warm(); setTimeout(warm, 15000);
@@ -46,11 +46,11 @@ if ("serviceWorker" in navigator && !/[?&]nosw\b/.test(location.search) && (!/^(
   });
 }
 </script>
-<script src="player_vis.js?v=69b6bb8"></script>
-<script src="garage.js?v=69b6bb8"></script>
-<script src="popups_a.js?v=69b6bb8"></script>
-<script src="popups_b.js?v=69b6bb8"></script>
-<script src="online.js?v=69b6bb8"></script>
-<script type="module" src="main.js?v=69b6bb8"></script>
+<script src="player_vis.js?v=38ac07e"></script>
+<script src="garage.js?v=38ac07e"></script>
+<script src="popups_a.js?v=38ac07e"></script>
+<script src="popups_b.js?v=38ac07e"></script>
+<script src="online.js?v=38ac07e"></script>
+<script type="module" src="main.js?v=38ac07e"></script>
 </body>
 </html>
