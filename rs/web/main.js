@@ -1,9 +1,9 @@
 // Browser front end for the Rust port: the game (simulation, triggers, sprite state) runs in wasm, this file only draws what it hands over.
-import { AudioFx } from "./audio_fx.js?v=5afacfc";
-import { createEndFx } from "./endfx.js?v=5afacfc";
-import { createGL } from "./glr.js?v=5afacfc";
-import { createGLCtx } from "./glctx.js?v=5afacfc";
-import { showLoading } from "./loading.js?v=5afacfc";
+import { AudioFx } from "./audio_fx.js?v=69b6bb8";
+import { createEndFx } from "./endfx.js?v=69b6bb8";
+import { createGL } from "./glr.js?v=69b6bb8";
+import { createGLCtx } from "./glctx.js?v=69b6bb8";
+import { showLoading } from "./loading.js?v=69b6bb8";
 const params = new URLSearchParams(location.search);
 const LEVEL = params.get("level") || "1";
 const AUTO = params.get("auto");          // "N": play N frames without a keyboard (headless screenshots), jumping every ~JUMP frames
@@ -165,7 +165,7 @@ async function main() {
     }
     window.__loadBench = (n) => { const t0 = performance.now(); for (let k = 0; k < n; k++) { const [p, l] = put(levelText); w.wd_game_load_level(p, l); w.wd_game_after_load(); w.wd_game_restart_level(-1); } return (performance.now() - t0) / n; }; // test hook
     const T = [performance.now()];
-    { const [p, l] = put(levelText); w.wd_game_load_level(p, l); } T.push(performance.now());
+    { const [p, l] = put(levelText); w.wd_game_load_level(p, l); } window.__mods?.applyFlags(); T.push(performance.now());
     // GD Physics: PlayLayer::resetLevel reseeds the multi-target teleport pick from the clock each attempt; the port derives each attempt's seed from this base
     if (w.wd_gd_portal_seed) w.wd_gd_portal_seed(2, BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000)));
     w.wd_mirror_enable(1);
@@ -186,8 +186,8 @@ async function main() {
   // a black cover over everything (the scene's `fadeOut` rectangle / camera fade); `fadeTo` resolves when it got there
   let fadeA = 0, fade = null;
   const INSTANT_UI = true; // this fork has no screen transitions: the cover is there (or gone) at once
-  const fadeTo = (to, ms) => new Promise((res) => { if (ms <= 0 || INSTANT_UI) { fadeA = to; fade = null; res(); } else fade = { from: fadeA, to, t0: performance.now(), ms, res }; });
-  const stepFade = (now) => { if (!fade) return; const k = Math.min(1, (now - fade.t0) / fade.ms); fadeA = fade.from + (fade.to - fade.from) * k; if (k >= 1) { const r = fade.res; fade = null; r(); } };
+  const fadeTo = (to, ms) => new Promise((res) => { if (ms <= 0 || INSTANT_UI || window.__mods?.noTransition) { fadeA = to; fade = null; res(); } else fade = { from: fadeA, to, t0: performance.now(), ms, res }; });
+  const stepFade = (now) => { if (!fade) return; const k = window.__mods?.noTransition ? 1 : Math.min(1, (now - fade.t0) / fade.ms); fadeA = fade.from + (fade.to - fade.from) * k; if (k >= 1) { const r = fade.res; fade = null; r(); } };
   window.__onlinePress = () => { afx.stopMusic(); afx.playEffect("playSound_01", { volume: 1 }); };
   window.__playOnline = async (info) => {
     loadingLevel = true; window.__onlineName = info.name; window.__onlineActive = true;
@@ -246,7 +246,7 @@ async function main() {
     }
     w.wd_ui_ground(groundImg ? groundImg.width : 1012, refGround ? refGround.height : 270, ground2Img ? 1 : 0, total);
   };
-  const bump = (k) => { try { localStorage.setItem(k, String((parseInt(localStorage.getItem(k) || "0", 10) || 0) + 1)); } catch (e) {} };
+  const bump = (k) => { if (window.__mods?.safeMode) return; try { localStorage.setItem(k, String((parseInt(localStorage.getItem(k) || "0", 10) || 0) + 1)); } catch (e) {} };
   const bumpLevel = (kind) => bump("level" + kind + "_level_" + LEVEL_ID);
   pushProgress();
   const START_PLAYING = !!AUTO || params.get("play") === "1";
@@ -378,7 +378,7 @@ async function main() {
   const pvStep = (dt) => {
     const camX = w.wd_game_scene(0), camY = w.wd_game_scene(1);
     const n = w.wd_pv_events();
-    pv.players[0].hidden = pv.players[1].hidden = pvHidden;
+    pv.players[0].hidden = pv.players[1].hidden = pvHidden || !!window.__mods?.hidePlayer;
     pv.frame(dt, { ox: -camX, oy: camY, camX, camY, menu: menuMode || !!w.wd_ui_menu_active(), paused, won: won || !!window.__pvForceWon, restart: pvRestart, mirrorP: w.wd_mirror_progress(), endX: w.wd_game_scene(5), endY: w.wd_game_scene(4), screenW: W, events: n ? text(n).split("|") : [], padEm: w.wd_pad_emitters ? text(w.wd_pad_emitters()) : "", portalEm: pvRestart && w.wd_portal_emitters ? text(w.wd_portal_emitters()) : null });
     pvRestart = false;
   };
@@ -546,6 +546,7 @@ async function main() {
     if (!ac || !songBuf || menuMode) return;
     try { source && source.stop(); } catch (e) {}
     source = ac.createBufferSource(); source.buffer = songBuf; source.connect(gain);
+    if (window.__mods?.speedAudio) source.playbackRate.value = Number(readSettings().speedHack ?? 1);
     source.start(0, Math.max(0, Math.min(songBuf.duration - 0.1, offset)));
   };
   const stopSong = () => { try { source && source.stop(); } catch (e) {} source = null; };
@@ -562,7 +563,7 @@ async function main() {
   // the frame's steps take them by time; nothing while paused (the pause lets go of the jump)
   let gdHeld = false;
   const gdInput = (on, e) => { if (on === gdHeld || paused || !w.wd_game_input || !readSettings().gdPhysics) return; gdHeld = on; w.wd_game_input(on ? 1 : 0, e.timeStamp > 0 ? e.timeStamp : performance.now()); };
-  const down = (e) => { if (e.type === "keydown" && !isJumpKey(e.code)) return; if (!menuMode && !paused && !sliding && !held) { bump("gd_totalJumps"); bumpLevel("Jumps"); } held = true; gdInput(true, e); e.preventDefault(); if (!ac) ensureAudio().then(() => startMusic(musicNow())); };
+  const down = (e) => { if (e.type === "keydown" && !isJumpKey(e.code)) return; if (!menuMode && !paused && !sliding && !held) { bump("gd_totalJumps"); bumpLevel("Jumps"); } held = true; gdInput(true, e); if (!window.__mods || !e.target?.closest?.(".wd-mods input:not([type=checkbox])")) e.preventDefault(); if (!ac) ensureAudio().then(() => startMusic(musicNow())); };
   const up = (e) => { if (e.type === "keyup" && !isJumpKey(e.code)) return; held = false; gdInput(false, e); };
   addEventListener("keydown", down); addEventListener("keyup", up);
   const toGame = (e) => { const r = (canvas.style.display === "none" ? gcanvas : canvas).getBoundingClientRect(); const sc = Math.min(r.width / W, r.height / H); const ox = r.left + (r.width - W * sc) / 2, oy = r.top + (r.height - H * sc) / 2; return [(e.clientX - ox) / sc, (e.clientY - oy) / sc]; };
@@ -571,10 +572,11 @@ async function main() {
   addEventListener("pointermove", (e) => { const [x, y] = toGame(e); w.wd_ui_pointer(1, x, y); });
   addEventListener("pointerup", (e) => { if (loadingLevel) return; const [x, y] = toGame(e); w.wd_ui_pointer(2, x, y); up(e); });
   let sliding = false, wasDead = false;
-  const startPlaying = () => { pvRestart = true; menuMode = false; paused = false; won = false; playTime = 0; jumps = 0; w.wd_ui_close_end(); attempts = 1; practiceOn = false; afx.stopMusic(); w.wd_ui_start_game(); applyOptions(); w.wd_game_begin_slide(); sliding = true; w.wd_ui_hud(); w.wd_ui_hud_pause(0); bump("gd_totalAttempts"); bumpLevel("Attempts"); w.wd_ui_attempt(1, w.wd_game_scene(0)); if (!ac) ensureAudio(); };
+  const startPlaying = () => { pvRestart = true; menuMode = false; paused = false; won = false; playTime = 0; jumps = 0; w.wd_ui_close_end(); attempts = 1; window.__mods?.resetAttempt(); practiceOn = false; afx.stopMusic(); w.wd_ui_start_game(); applyOptions(); w.wd_game_begin_slide(); sliding = true; w.wd_ui_hud(); w.wd_ui_hud_pause(0); bump("gd_totalAttempts"); bumpLevel("Attempts"); w.wd_ui_attempt(1, w.wd_game_scene(0)); if (!ac) ensureAudio(); };
   // the slide-in ends: the song starts and the pause button fades in
   const pollSlide = () => { if (!sliding) return; const ss = w.wd_game_slide_state(); if (ss === 2) { sliding = false; w.wd_ui_hud_pause(1); if (ac) startMusic(musicNow()); else ensureAudio().then(() => startMusic(musicNow())); } };
   const saveBest = () => {
+    if (window.__mods?.safeMode) return;
     const pct = Math.floor(w.wd_game_percent(0));
     const key = (practiceOn ? "practiceBestPercent_" : "bestPercent_") + "level_" + LEVEL_ID;
     try { if (pct > parseFloat(localStorage.getItem(key) || "0")) localStorage.setItem(key, String(pct)); } catch (e) {}
@@ -587,7 +589,7 @@ async function main() {
     try { const a = JSON.parse(localStorage.getItem(`gd_${main ? "secret" : "user"}Coins_level_${LEVEL_ID}_slots`) || "[]"); for (const sl of a) if (sl >= 0 && sl < 3) saved |= 1 << sl; } catch (e) {}
     w.wd_ui_end_coins(main ? 1 : 0, count, o ? o.run : 0, o ? o.saved : saved);
   };
-  const restarted = () => { pvRestart = true; saveBest(); bump("gd_totalAttempts"); bumpLevel("Attempts"); attempts++; w.wd_ui_attempt(attempts, w.wd_game_scene(0)); if (practiceOn && !readSettings().practiceMusicSync) { if (!source) startMusic(info.musicOffset || 0); } else startMusic(musicNow()); }; // practice without music sync keeps the song playing
+  const restarted = () => { pvRestart = true; saveBest(); bump("gd_totalAttempts"); bumpLevel("Attempts"); attempts++; window.__mods?.resetAttempt(); w.wd_ui_attempt(attempts, w.wd_game_scene(0)); if (practiceOn && !readSettings().practiceMusicSync) { if (!source) startMusic(info.musicOffset || 0); } else startMusic(musicNow()); }; // practice without music sync keeps the song playing
   const doPause = () => {
     if (paused || menuMode || sliding || won) return; // `_pauseGame`: not in the menu, during the slide-in or after the level is won
     paused = true; if (ac) ac.suspend();
@@ -632,10 +634,13 @@ async function main() {
     w.wd_set_ldm(saved.enableLDM ? 1 : 0);
     if (w.wd_set_gd_ldm) w.wd_set_gd_ldm(saved.gdLowDetail ? 1 : 0);
     if (w.wd_set_gd_vis) w.wd_set_gd_vis(saved.gdVisuals ? 1 : 0);
+    if (w.wd_set_break_blocks) w.wd_set_break_blocks(1); // breakable blocks break (upstream leaves `_breakblock` unset)
     if (w.wd_set_gd_physics) w.wd_set_gd_physics(saved.gdPhysics ? 1 : 0); if (w.wd_set_gd_click_mode) w.wd_set_gd_click_mode(saved.gdClickBetween ? 2 : 0);
     if (w.wd_set_guides) w.wd_set_guides(saved.enablePortalGuide ? 1 : 0, saved.enableOrbGuide ? 1 : 0);
     w.wd_game_set_hitbox_opts(saved.showHitboxes ? 1 : 0, saved.hitboxTrail ? 1 : 0, saved.hitboxesOnDeath ? 1 : 0);
     w.wd_ui_apply_hud();
+    window.__mods?.applyGlow();
+    if (window.__mods && source && !menuMode) source.playbackRate.value = window.__mods.speedAudio ? saved.speedHack : 1;
     return saved;
   };
   if (START_PLAYING) applyOptions();
@@ -708,7 +713,31 @@ async function main() {
   };
   // ---- Frame Windows + Hitbox trail -> GD (web/bottools.js): loaded only when the Frame Windows button is first pressed ----
   let BT = null, btLoading = null;
-  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=5afacfc").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  const loadBotTools = () => BT ? Promise.resolve(BT) : (btLoading = btLoading || import("./bottools.js?v=69b6bb8").then((mod) => (BT = mod.install({ w, text, put, MB, mbRefresh, mbState, menuMode: () => menuMode, ctx: () => ctx }))));
+  let modsLoading;
+  addEventListener("keydown", (e) => {
+    const mods = window.__mods;
+    if (mods?.key(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    if (mods || !(e.code === "BracketLeft" || e.key === "[") || !menuMode || !w.wd_mod_menu_ready() || e.repeat ||
+        e.target?.closest?.("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    modsLoading ||= import("./modmenu.js?v=69b6bb8").then(({ install }) => {
+      window.__mods = install({
+        w, readSettings, applyOptions, defaults: OPT_DEFAULTS,
+        playing: () => !menuMode && !paused && !won && !sliding && !wasDead,
+        openMacro: () => { w.wd_mod_open_macro(); mbRefresh(true); mbWatch(); },
+        openFrameWindows: () => E['Pop("Macro", 7)'](),
+      });
+      window.__mods.applyFlags();
+      window.__mods.toggle();
+      if (source && !menuMode && window.__mods.speedAudio) source.playbackRate.value = readSettings().speedHack ?? 1;
+    }).catch((err) => { modsLoading = null; console.error("Couldn't load the mod menu", err); });
+  }, true);
   E['Pop("Macro", 7)'] = () => {
     if (!MB.json) { alert("Load, create or record a macro first."); return; }
     if (mbState() === 1) { alert("Stop recording first."); return; }
@@ -791,7 +820,7 @@ async function main() {
     const k = (id) => kbIs(id, e.code);
     if (k("toggleMusic") && !e.repeat) { if (ac) { if (ac.state === "running") ac.suspend(); else ac.resume(); } }
     if (k("screenshot") && !e.repeat) { shotNext = true; e.preventDefault(); }
-    if (k("debugMode") && !e.repeat) { toggleSetting("showFPS"); e.preventDefault(); }
+    if (k("debugMode") && !e.repeat) { if (!window.__mods?.toggledBy(e, "showFPS")) toggleSetting("showFPS"); e.preventDefault(); }
     if (k("toggleUI") && !e.repeat && !menuMode) window.__hideUI = !window.__hideUI;
     if (k("frameStep") && !menuMode && !paused && readSettings().frameStepper) { stepQueue = Math.min(stepQueue + 1, 8); e.preventDefault(); return; }
     if (menuMode || e.repeat) return;
@@ -805,8 +834,8 @@ async function main() {
     }
     if (paused) return;
     if (st.startPosSwitcher && (k("startPosPrev") || k("startPosNext")) && w.wd_game_start_pos_count() > 0) { w.wd_game_change_start_pos(k("startPosNext") ? 1 : -1); restarted(); } // `changeStartPos` does nothing in a level without start positions
-    if (k("noclip")) toggleSetting("noclip");
-    if (k("showHitboxes")) toggleSetting("showHitboxes");
+    if (k("noclip") && !window.__mods?.toggledBy(e, "noclip")) toggleSetting("noclip");
+    if (k("showHitboxes") && !window.__mods?.toggledBy(e, "showHitboxes")) toggleSetting("showHitboxes");
   });
   addEventListener("keydown", (e) => { if (e.code === "Escape" && !menuMode) { if (paused) quitToMenu(); else if (!sliding && !won) doPause(); else if (won) quitToMenu(); } });
 
@@ -823,13 +852,15 @@ async function main() {
   // `drawHitboxes` of player.js: the outlines come from Rust as [kind, colour, alpha, width, ...] records
   const drawHitboxes = () => {
     if (menuMode || w.wd_ui_menu_active()) return;
-    const n = w.wd_hitbox_build(); if (!n) return;
+    const mods = window.__mods;
+    const n = mods?.trajectory ? mods.buildTrajectory() : w.wd_hitbox_build();
+    if (!n) return;
     const a = new Float64Array(w.memory.buffer, w.wd_hitbox_ptr(), n);
     ctx.save(); ctx.globalCompositeOperation = "source-over"; ctx.lineJoin = "miter";
     for (let i = 0; i < n;) {
       ctx.strokeStyle = hex(a[i + 1]); ctx.globalAlpha = a[i + 2]; ctx.lineWidth = a[i + 3];
       ctx.beginPath();
-      if (a[i] === 0) { const c = a[i + 4]; ctx.moveTo(a[i + 5], a[i + 6]); for (let k = 1; k < c; k++) ctx.lineTo(a[i + 5 + k * 2], a[i + 6 + k * 2]); ctx.closePath(); i += 5 + c * 2; }
+      if (a[i] === 0 || a[i] === 2) { const c = a[i + 4]; ctx.moveTo(a[i + 5], a[i + 6]); for (let k = 1; k < c; k++) ctx.lineTo(a[i + 5 + k * 2], a[i + 6 + k * 2]); if (a[i] === 0) ctx.closePath(); i += 5 + c * 2; }
       else { ctx.arc(a[i + 4], a[i + 5], a[i + 6], 0, Math.PI * 2); i += 7; }
       ctx.stroke();
     }
@@ -956,7 +987,7 @@ async function main() {
     drawHitboxes();
     if (BT) BT.drawRings();
     pv.drawScreen();
-    return buf;
+    return buf.length ? buf : new Float64Array(w.memory.buffer, w.wd_render_ptr(), n);
   };
 
   // no audio yet: a steady beat stands in for the music's level so the audio-reactive sprites move
@@ -1059,10 +1090,12 @@ async function main() {
     if (acc) { t(w.wd_noclip_stat(0).toFixed(2) + "%", 30, 0xffffff); t(w.wd_noclip_stat(1) + " Deaths", 50, 0xffffff); }
     const cpsY = 10 + (nc ? 20 : 0) + (acc ? 40 : 0);
     if (S.showCPS) t(cpsTimes.length + " CPS", cpsY, held && !won && !wasDead ? 0x00ff00 : 0xffffff);
-    const botted = w.wd_macro_state() === 2 && !paused && !won;
+    const macroPlaying = w.wd_macro_state() === 2;
+    const botted = macroPlaying && !paused && !won;
     if (botted) t("Botted", cpsY + (S.showCPS ? 20 : 0), 0xff0000);
     if (S.frameCounter) t("Frame " + w.wd_game_frame(), cpsY + (S.showCPS ? 20 : 0) + (botted ? 20 : 0), 0xffffff);
     ctx.restore();
+    window.__mods?.drawStatus(ctx, W, attempts, playTime, macroPlaying);
   };
   // the 1080p option (Options > Performance): the WebGL canvas holds 1920x1080 pixels instead of 1138x640 (or the auto render scale)
   const applyRes = () => {
@@ -1111,7 +1144,7 @@ async function main() {
         winClock += dt;
         if (winClock >= 1000) {
           winStarted = true;
-          if (!practiceOn) {
+          if (!practiceOn && !window.__mods?.safeMode) {
             w.wd_coins_commit(); flushStorage();
             try {
               const lid = "level_" + LEVEL_ID, set = JSON.parse(localStorage.getItem("gd_completedSet") || "[]");
@@ -1120,7 +1153,7 @@ async function main() {
           }
           if (window.__mbWin) window.__mbWin();
           afx.playRaw("endStart_02", 0.8 * afx.userSfx());
-          try { localStorage.setItem((practiceOn ? "practiceBestPercent_" : "bestPercent_") + "level_" + LEVEL_ID, "100"); } catch (e) {}
+          if (!window.__mods?.safeMode) try { localStorage.setItem((practiceOn ? "practiceBestPercent_" : "bestPercent_") + "level_" + LEVEL_ID, "100"); } catch (e) {}
           endfx.begin({
             px: w.wd_game_scene(5) - w.wd_game_scene(0), py: 460 - w.wd_game_scene(4) + w.wd_game_scene(1),
             main: iconColor("iconMainColor", "04FF00"), second: iconColor("iconSecondaryColor", "00FBFF"), ldm: !!readSettings().enableLDM,

@@ -901,7 +901,7 @@
           // events (shared log, applied to the primary player except the explicit second-player tags)
           // death / respawn edges
           if (!active) { v.wasActive = false; v.em.ground.stop(); v.em.fly.stop(); v.em.fly2.stop(); v.em.drag.stop(); streakStop(v.streak); streakReset(v.streak); v.wave.active = false; v.wave.pts.length = 0; v.pieces = v.burst = v.flash = v.deathFx = null; v.prevItems = []; continue; }
-          if (p.dead && !was && !o.menu && !v.ended) { killEffects(v, p, ox, oy, camY, this.gdVis); streakStop(v.streak); streakReset(v.streak); v.wave.active = false; v.wave.pts.length = 0; for (const e of Object.values(v.em)) { if (e !== v.em.land1 && e !== v.em.land2) { e.stop(); e.clear(); } } }
+          if (p.dead && !was && !o.menu && !v.ended) { if (!window.__mods?.noDeathEffect) killEffects(v, p, ox, oy, camY, this.gdVis); streakStop(v.streak); streakReset(v.streak); v.wave.active = false; v.wave.pts.length = 0; for (const e of Object.values(v.em)) { if (e !== v.em.land1 && e !== v.em.land2) { e.stop(); e.clear(); } } }
           if (!p.dead && was) { v.pieces = v.burst = v.flash = v.deathFx = null; v.ended = null; v.circles.length = 0; v.dashFx = null; }
           if (o.restart) { v.pieces = v.burst = v.flash = v.deathFx = null; v.ended = null; streakReset(v.streak); v.boost = false; v.wave.pts.length = 0; v.circles.length = 0; v.dashFx = null; v.fx.length = 0; }
           // level end fly-out
@@ -952,7 +952,7 @@
               else if (!flight) streakSetPos(S, wx, wy);
               S.suppress = p.wave;
               const longTrail = cfg.trail === 5 || cfg.trail === 6;
-              if (!v.hidden && !o.menu && (longTrail || (!p.wave && (flight || (airborne && v.boost) || p.dashing)))) streakStart(S); else streakStop(S); }
+              if (!v.hidden && !o.menu && (window.__mods?.trailAlways || longTrail || (!p.wave && (flight || (airborne && v.boost) || p.dashing)))) streakStart(S); else streakStop(S); }
             if (p.wave && !v.wave.active) { v.wave.pts.length = 0; v.wave.active = true; } else if (!p.wave && v.wave.active) { v.wave.active = false; v.wave.pts.length = 0; }
             streakUpdate(v, dt);
             waveUpdate(v, dt, camX, p.mini);
@@ -1115,11 +1115,13 @@
         for (const v of players) {
           if (v.index === 1 && players[0].s[25] === 0) continue;
           const E = v.em, dsq = (n, x, y, s, a, t, add) => drawSquare(n, x, y, s, a, t, add);
-          { const t0 = performance.now(); streakDraw(v, ox, oy); const P = window.__prof; if (P) { P.wvT = (P.wvT || 0) * 0.95 + (performance.now() - t0) * 0.05; P.wvN = v.wave.pts.length; } }
+          if (!window.__mods?.noTrail && !window.__mods?.hidePlayer) { const t0 = performance.now(); streakDraw(v, ox, oy); const P = window.__prof; if (P) { P.wvT = (P.wvT || 0) * 0.95 + (performance.now() - t0) * 0.05; P.wvN = v.wave.pts.length; } }
           E.ground.draw(dsq, ox, oy); E.fly.draw(dsq, ox, oy); E.fly2.draw(dsq, ox, oy); E.drag.draw(dsq, ox, oy);
           this.drawFx(v, ox, oy, false);
+          if (window.__mods?.hidePlayer) continue;
           const items = v.items.slice().sort((a, b) => a.depth - b.depth || a.order - b.order);
           for (const it of items) {
+            if (window.__mods?.noGlow && it.kind === "glow") continue;
             const px = it.screen ? 0 : ox, py = it.screen ? 0 : oy;
             // `_getMirrorXOffset`: while the mirror portal's effect runs the player icon is drawn at x + (width - 2x) * progress
             const sxp = it.x + px, mxp = this.mirrorP && !it.screen ? sxp + (W - 2 * sxp) * this.mirrorP : sxp;
@@ -1132,14 +1134,14 @@
       drawTop(ox, oy, o) {
         this.objFxDraw(ox, oy, true);
         for (const v of players) {
-          if (v.index === 1 && players[0].s[25] === 0) { /* the second player is not shown */ } else { const t0 = performance.now(); waveDraw(v, ox, oy); const P = window.__prof; if (P) { P.wvT = (P.wvT || 0) * 0.95 + (performance.now() - t0) * 0.05; P.wvN = v.wave.pts.length; } } // the wave trail lives in the level's top container now
+          if (v.index === 1 && players[0].s[25] === 0) { /* the second player is not shown */ } else if (!window.__mods?.noWaveTrail && !window.__mods?.hidePlayer) { const t0 = performance.now(); waveDraw(v, ox, oy); const P = window.__prof; if (P) { P.wvT = (P.wvT || 0) * 0.95 + (performance.now() - t0) * 0.05; P.wvN = v.wave.pts.length; } } // the wave trail lives in the level's top container now
           const dsq = (n, x, y, s, a, t, add) => drawSquare(n, x, y, s, a, t, add);
           v.em.land1.draw(dsq, ox, oy); v.em.land2.draw(dsq, ox, oy);
           this.drawFx(v, ox, oy, true, o);
         }
       },
       // screen-space death effects (drawn last)
-      drawScreen() { for (const v of players) drawDeath(v); },
+      drawScreen() { if (!window.__mods?.noDeathEffect && !window.__mods?.hidePlayer) for (const v of players) drawDeath(v); },
       drawFx(v, ox, oy, top, o) {
         for (const f of v.fx) {
           const t = clamp(f.t / f.dur, 0, 1);
